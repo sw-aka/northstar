@@ -1,0 +1,14 @@
+{
+  "repository": "https://github.com/NordSecurity/libtelio",
+  "commit": "d65e452e6fc37ab2f5cc18ef72a40f50f9506785",
+  "path": "crates/telio-network-monitors",
+  "license": "GPL-3.0-only",
+  "sha256_original_files": {
+    "src/monitor.rs": "edeb58f0bba010d20a45b37dcf93e1a5c0c3697a192bd88e57623611fab6e9e7",
+    "src/lib.rs": "9a43b0d250cb33782043aac8bde0f1705c5d6e22dbabaeab3b47184299343d31",
+    "src/local_interfaces.rs": "879209d7c7abb665b7d853f189d2eb490019880396ffec4ec13af26c0da10667",
+    "src/apple.rs": "73a4d2db8cf951b6ac87017e0dc89bbe0f6f57b7cbdc4077c5d4748542aebb0a",
+    "src/windows.rs": "dc58ae115639cae681df2e0b9967f9aa83e801fd0e6f1f19ad7184f63542666b",
+    "src/linux.rs": "ba9676c5b0033c61599a1514e71ec7b92177e84e007fe9c7b1d82eb23883a495"
+  }
+}

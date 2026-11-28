@@ -1,0 +1,32 @@
+[package]
+name = "telio-firewall"
+version = "0.1.0"
+edition = "2018"
+license = "GPL-3.0-only"
+repository = "https://github.com/NordSecurity/libtelio"
+publish = false
+
+[dependencies]
+smallvec = "1.15.1"
+enum-map = "3.1.0"
+ipnet = "2.12"
+tracing = "0.1"
+mockall = { version = "0.15", optional = true }
+pnet_packet = { git = "https://github.com/NordSecurity/libpnet.git", tag = "v0.36.0" }
+rustc-hash = "2"
+parking_lot = "0.12"
+num_enum = "0.7"
+thiserror = "2"
+telio-crypto = { git = "https://github.com/NordSecurity/libtelio.git", rev = "d65e452e6fc37ab2f5cc18ef72a40f50f9506785" }
+telio-utils = { git = "https://github.com/NordSecurity/libtelio.git", rev = "d65e452e6fc37ab2f5cc18ef72a40f50f9506785" }
+telio-model = { git = "https://github.com/NordSecurity/libtelio.git", rev = "d65e452e6fc37ab2f5cc18ef72a40f50f9506785" }
+telio-network-monitors = { git = "https://github.com/NordSecurity/libtelio.git", rev = "d65e452e6fc37ab2f5cc18ef72a40f50f9506785" }
+
+[dev-dependencies]
+mockall = "0.15"
+rand = "0.10.1"
+sn_fake_clock = "0.4"
+telio-utils = { git = "https://github.com/NordSecurity/libtelio.git", rev = "d65e452e6fc37ab2f5cc18ef72a40f50f9506785", features = ["sn_fake_clock"] }
+
+[patch."https://github.com/NordSecurity/libtelio.git"]
+telio-network-monitors = { path = "../telio-network-monitors" }

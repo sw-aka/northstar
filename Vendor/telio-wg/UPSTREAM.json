@@ -1,0 +1,30 @@
+{
+  "repository": "https://github.com/NordSecurity/libtelio",
+  "commit": "d65e452e6fc37ab2f5cc18ef72a40f50f9506785",
+  "path": "crates/telio-wg",
+  "license": "GPL-3.0-only",
+  "sha256_original_files": {
+    "Cargo.toml": "9c14214b605d951211ffd6130ebd67ce80dec9a39c2d2494d5b6d2abf5654460",
+    "src/adapter/linux_native_wg.rs": "e2b333b6b266b16c7f42c4d1e8fb236199c0a692487f0ece343ae3712d970b45",
+    "src/adapter/neptun.rs": "3089641418eae9772a48a9dc93a04dd16bcdbf6f0026c7a2bc7099715a845675",
+    "src/adapter/windows_native_wg.rs": "0ac45cbc6a20e4741b22061f670dda4c2b0ab08bf53db450e1e1f3006ad110b1",
+    "src/adapter.rs": "1b66456e9475c9f945c3903aa0da8ac507cbfe3f390818e215d38998c8755242",
+    "src/lib.rs": "7f45f8107397db47e09ef42eb13d2cc6cc8e345fd8285e99b3cfad298fcb2ece",
+    "src/link_detection.rs": "62c9c77fb4ec68d29e7168ad45e8308bf3ba28572f480fa586f6e4f845262aef",
+    "src/uapi.rs": "60ae454d116021bfb423ecb94d23d74ad7855c7bfe2e5ec4afdb055cb1e9def2",
+    "src/wg.rs": "527d684371c5c48a9cb9d06f92bbedc91d7a034714e4dd12ac5d625dccdbfb4d",
+    "src/windows/cleanup.rs": "cfb97f754257b50f5a9a305f71916ddd1a23278551e893408f3db7474c69d1b8",
+    "src/windows/link_detection_observer.rs": "8cda12ad88f66431739738165940e9b6a79bb4bfa0527f0d8de4bbf712550b28",
+    "src/windows/service.rs": "9e379de6ef5a49449d30ef79c3838a812daf9fefa6132039a72519cbc0dbd1b7",
+    "src/windows/tunnel/addressconfig.rs": "86d3d50c79f33d20f642ea8a0c88f7f510a20cd4b9363d851203dcae9a593a71",
+    "src/windows/tunnel/interfacewatcher.rs": "c742037c603dee0f3fbc893175f0ded345298b7e13cdf4cae75ce906990fa441",
+    "src/windows/tunnel/mtumonitor.rs": "7dc01850f5fa70e71c3a4817a29e679bced729610789589027abaffbbf82064a",
+    "src/windows/tunnel/winipcfg/luid.rs": "c330e2efe91ff7563515845fcb4f63a87c3d0b7eb6e6ce0e05a4d637988836e3",
+    "src/windows/tunnel/winipcfg/netsh.rs": "b7488b4a71c7fcfa146cc8b3500d065736568b58a1de4c9ff940fd5d907cc72a",
+    "src/windows/tunnel/winipcfg/types.rs": "ce0a836adc17180423a1476a191a4f171a475c86963b917d2bfb2ed421a66706",
+    "src/windows/tunnel/winipcfg.rs": "df69c6bfff5f8aa82b0b378c0555e77551b490283b37ad310f80f5a3f597002f",
+    "src/windows/tunnel.rs": "de3533cb75489a5355909e60147c8b66a34c1a8f07b95940a5a29c795b3abd80",
+    "src/windows.rs": "dbc35ad991c40f752a1fe68cf7f2f45227b6fd41aa83eb05bef571e71eed107d"
+  },
+  "sha256_original_license": "1b3782ccad7b8614100cda30d3faf42fc39f2e97932908c543005053b654ca68"
+}

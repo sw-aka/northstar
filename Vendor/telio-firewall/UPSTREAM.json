@@ -1,0 +1,17 @@
+{
+  "repository": "https://github.com/NordSecurity/libtelio",
+  "commit": "d54bd9fa8d4161197a8cc6a8d94f390299b2b492",
+  "path": "crates/telio-firewall/src",
+  "license": "GPL-3.0-only",
+  "sha256_original_files": {
+    "chain.rs": "04398e6a947ec6d85fc1eb9ff2b93542634fbb24a01e76d96d113d25bb8be646",
+    "chain_helpers.rs": "02f014274f6cf04295c272a67c118fbee1a82c8d73bfa71feb9fa736340ed054",
+    "conntrack.rs": "c475504680c280fbc6af4650d6dae9ac08e11bed60e1a5d478361f8cf8889f88",
+    "error.rs": "29f6c02027bf50a0923561be36d59050e8ac8078fb8c7c8166b2b528dc4cc7ad",
+    "ffi_chain.rs": "2de965dd0f8f4f4f00ffc778050523d53bdc3713726f9799319715e38bb1ed95",
+    "firewall.rs": "ce0514e1ff024680c882b91329e156635627dd7e52376ae757edc944912ac62a",
+    "libfirewall_api.rs": "095dc208d7dc627eff507f7d124ebb56b2ed666ea65abf031362d1886b82e042",
+    "log.rs": "deb511a8e8ceee006e210392743ebd2e436432087010367de921d116b46052a5",
+    "packet.rs": "d79d24b427bab37816399732221c366187a70648900d556c8c4c785c8420184c"
+  }
+}

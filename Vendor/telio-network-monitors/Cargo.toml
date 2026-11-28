@@ -1,0 +1,40 @@
+[package]
+name = "telio-network-monitors"
+version = "0.1.0"
+edition = "2018"
+license = "GPL-3.0-only"
+repository = "https://github.com/NordSecurity/libtelio"
+publish = false
+
+[dependencies]
+if-addrs = "0.15.0"
+ipnet = "2.12"
+telio-utils = { git = "https://github.com/NordSecurity/libtelio.git", rev = "d65e452e6fc37ab2f5cc18ef72a40f50f9506785" }
+tracing = "0.1"
+parking_lot = "0.12"
+tokio = { version = "1", features = ["sync", "time", "rt", "macros"] }
+once_cell = "1"
+mockall = { version = "0.15", optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+system-configuration = "0.8.0"
+core-foundation = "0.10"
+
+[target.'cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))'.dependencies]
+dispatch2 = "0.3"
+network-framework-sys = "0.1"
+block2 = "0.6"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+neli = { version = "0.7.4", features = ["async"] }
+netlink-packet-route = "0.33.0"
+netlink-packet-core = "0.9.0"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_NetworkManagement_Ndis"] }
+
+[dev-dependencies]
+assert_matches = "1.5.0"
+lazy_static = "1"
+mockall = "0.15"
+serial_test = "3.4"

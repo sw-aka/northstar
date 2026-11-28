@@ -1,0 +1,23 @@
+{
+  "repository": "https://github.com/NordSecurity/libtelio",
+  "commit": "d65e452e6fc37ab2f5cc18ef72a40f50f9506785",
+  "path": "crates/telio-traversal",
+  "license": "GPL-3.0-only",
+  "sha256_original_files": {
+    "Cargo.toml": "2400195b81ab53f6ea88e0704007a34ad43021746bb48a0d57d1fa9713ece47b",
+    "src/connectivity_check/cross_ping_check.rs": "d9fd9e6c863cbd8629ddcc22e58914aaa542db23c6aaa75721c317a2904bdf5d",
+    "src/connectivity_check.rs": "2a912e5272272b96ac2a5054d7e551eb8be095d2fe0c6d3ed079498cb6db1d3e",
+    "src/endpoint_providers/local.rs": "1e51a8deee77a96ef8420c815619078d64c993745a7d4ec94bccf14c795d59bf",
+    "src/endpoint_providers/stun.rs": "622a1cdc230e70fc2f08d095de21897d9cd5f4fd0b9d6485b44b3fb4113ddb1f",
+    "src/endpoint_providers/upnp.rs": "15a0ed79f95aa42715852dada3075e4e49bdbc6d387e88fde24d2713c09d1b26",
+    "src/endpoint_providers.rs": "78ec624f739a29f667d40438213351d0ea1a0ac19cbe27469c89fcfbc87c5b9a",
+    "src/endpoint_state.rs": "38edf1da24b0843d1191246452e26ad8fefdc6065d53dc944a660ca4d5f4e499",
+    "src/error.rs": "e2027ad710ddf5dc837254ced615cbb29563b6449b03a450d28f0dd57bb550ec",
+    "src/last_rx_time_provider.rs": "fdfc31cd525689bbbe75b51b0326441bc029fef15c6eb1b454a486655999e45d",
+    "src/lib.rs": "e5847de4abf4ada9efa454677bcb2469529e07c7521b5888d9d2b6a50bb6f284",
+    "src/ping_pong_handler.rs": "6ca4e30c6b5a98279bb93c3555b3b73ffa9bd372e861f6e3b0c81246a7ea7996",
+    "src/session_keeper.rs": "076ccf40126d4c261258889b945e254dffb67a65f49aaef9144bbd3ab558b053",
+    "src/upgrade_sync.rs": "a9e6e5eb9201a5dc360f5e4a123fa6955fcd25f64b0a196aa4a87ea583c9f6c9"
+  },
+  "sha256_original_license": "1b3782ccad7b8614100cda30d3faf42fc39f2e97932908c543005053b654ca68"
+}

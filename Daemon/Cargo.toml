@@ -1,0 +1,42 @@
+[package]
+name = "northstard"
+version = "0.7.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+
+[dependencies]
+northstar-transport = { path = "../Vendor/northstar-transport" }
+anyhow = "1"
+base64 = "0.22"
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.13.3", default-features = false, features = ["blocking", "json", "rustls", "query"] }
+uuid = { version = "1", features = ["v4"] }
+signal-hook = "0.4"
+sha2 = "0.10"
+time = { version = "0.3", features = ["parsing", "macros"] }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+telio-core = { git = "https://github.com/NordSecurity/libtelio.git", rev = "d65e452e6fc37ab2f5cc18ef72a40f50f9506785" }
+telio-crypto = { git = "https://github.com/NordSecurity/libtelio.git", rev = "d65e452e6fc37ab2f5cc18ef72a40f50f9506785" }
+telio-model = { git = "https://github.com/NordSecurity/libtelio.git", rev = "d65e452e6fc37ab2f5cc18ef72a40f50f9506785" }
+
+[patch.crates-io]
+pnet_packet = { git = "https://github.com/NordSecurity/libpnet.git", tag = "v0.36.0" }
+
+[dev-dependencies]
+pnet_packet = "0.35"
+neptun = { git = "https://github.com/NordSecurity/neptun.git", tag = "v3.0.6" }
+
+[build-dependencies]
+cc = "1"
+
+[patch."https://github.com/NordSecurity/libtelio.git"]
+telio-core = { path = "../Vendor/telio-core" }
+telio-wg = { path = "../Vendor/telio-wg" }
+telio-traversal = { path = "../Vendor/telio-traversal" }
+telio-firewall = { path = "../Vendor/telio-firewall" }
+telio-network-monitors = { path = "../Vendor/telio-network-monitors" }
+
+[patch."https://github.com/NordSecurity/neptun.git"]
+neptun = { path = "../Vendor/neptun" }

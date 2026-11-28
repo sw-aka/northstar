@@ -1,0 +1,19 @@
+{
+  "repository": "https://github.com/NordSecurity/libtelio",
+  "commit": "d65e452e6fc37ab2f5cc18ef72a40f50f9506785",
+  "path": "crates/telio-core",
+  "license": "GPL-3.0-only",
+  "sha256_original_files": {
+    "Cargo.toml": "08025560bb48fdc9468cc578c550d49780e28a417eae2ea477e13508d01d9d37",
+    "src/adapter.rs": "165b5abeee2aba80a611d57b4927b631f06f472c6ea6b135ef5b0cdb4ae96f5e",
+    "src/connection_config.rs": "d1a0b197556ca44a689098d4f555e5f5b9de7fdc46a0e21a53756bebbd0df1d3",
+    "src/defaults_builder.rs": "4dab97fdcd577bcb49dd788c26134e7e47f36bdd1c219b83662439ea0ccd4626",
+    "src/device/wg_controller.rs": "bc70e51dea2ab7d45c18e2dee669b563d2c8dd96e80b3254ef7e272fe144e444",
+    "src/device.rs": "c36cdf3af249ed95a87d616214e097014377f82cbe80ed1bf424e6b297fca50d",
+    "src/lib.rs": "fce73c1e5ed0dd1636355fdac1123ed1a40193f17bd45bea61b586f17dda4b2f",
+    "src/logging.rs": "28a1a027954dd4c7fbebc412782433014c848e7920a9b949ed31cf4392d1aa2e",
+    "src/types.rs": "7896f2be89204db990bfab88e6b22f0785692a9265fa682a31022bcf4b00ba02",
+    "tests/logger.rs": "0ab4282feaf5006623006981d5073bceade722eafa75002e7ae46abd25e41a2c"
+  },
+  "sha256_original_license": "1b3782ccad7b8614100cda30d3faf42fc39f2e97932908c543005053b654ca68"
+}

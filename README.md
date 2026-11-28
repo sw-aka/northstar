@@ -1,0 +1,242 @@
+<div align="center">
+
+# Northstar
+
+**A native macOS client for NordVPN and Meshnet.**
+
+A menu bar app, a `northstar` command line and a background service, built on Nord's open-source networking library.
+
+**macOS 15+** · **Apple Silicon** · **SwiftUI** · **Experimental**
+
+</div>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/overview-light.png">
+  <img alt="Northstar on the macOS desktop. The Overview page shows a VPN card connected to London, a Meshnet card with three connected devices, and recent countries." src="docs/screenshots/overview-light.png">
+</picture>
+
+> [!IMPORTANT]
+> Northstar is an independent project. It is not made, endorsed or supported by Nord Security, and it needs your own NordVPN subscription. It is experimental software that changes your Mac's routes, DNS and firewall rules: read [what is and is not verified](#status) before relying on it.
+
+## VPN and Meshnet, in one place
+
+Northstar 0.7 is a standalone client: it does not need, control or replace the official NordVPN app, and it keeps its own Nord login and Meshnet device identity.
+
+- **One overview.** VPN and Meshnet sit side by side, with your recent countries below. Connect, pause for a set time, or switch location without leaving the page.
+- **Stays out of the way.** Closing the window keeps Northstar in the menu bar. It can start at login with the window closed and reconnect on its own after sleep or a network change.
+- **Three ways to connect.** NordLynx through Nord's open-source [libtelio](https://github.com/NordSecurity/libtelio), plus bundled OpenVPN over UDP or TCP. Post-quantum NordLynx, Double VPN and Onion over VPN are available too.
+- **A kill switch that says what it does.** macOS PF rules block direct internet during VPN use, or stay blocked until you turn them off. A protection error is shown as an error, never as "protected".
+- **A real command line.** Most actions in the app are also `northstar` commands, with JSON output and meaningful exit codes for scripts. Browser sign-in, Start at login and notifications are set in the app.
+
+The screenshots on this page show the real interface with invented sample data.
+
+## Choose where you appear
+
+Search countries, then drill into cities and individual servers. Recent countries stay one click away in the window, the menu bar and the CLI. Startup and Quick Connect each remember their own location.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/locations-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/locations-light.png">
+  <img alt="The Locations page with recent countries, a searchable list of all countries and a Connect action on each row." src="docs/screenshots/locations-light.png">
+</picture>
+
+## Reach your own devices
+
+Meshnet links your devices directly, with or without a VPN connection. Manage nicknames, per-device permissions and invitations, route your traffic through a device that allows it, or share this Mac's connection with devices you pick.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/devices-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/devices-light.png">
+  <img alt="The Devices page with the Meshnet switch, this Mac's Meshnet name and address, and a list of linked devices with their connection state." src="docs/screenshots/devices-light.png">
+</picture>
+
+<details>
+<summary><strong>See file transfers and settings</strong></summary>
+
+Send files and folders to a Meshnet device. Receiving is opt-in, incoming files ask where to save by default, and downloads are never opened automatically.
+
+![The Files page with a device picker for sending, the transfer list and the receiving options.](docs/screenshots/files-light.png)
+
+Settings cover launch at login, startup connections, notifications, protocol, server type, the kill switch, DNS and trusted networks.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/settings-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/settings-light.png">
+  <img alt="The Settings page with launch, startup and notification options." src="docs/screenshots/settings-light.png">
+</picture>
+
+</details>
+
+## From the Terminal
+
+The command is `northstar`. Updating the background service from an earlier build removes that build's `nordvpn` command, and its `/usr/local/bin/nordvpn` link only when the link points at Northstar's own copy.
+
+```sh
+northstar connect GB
+northstar connect United_Kingdom --city London
+northstar servers GB --city London
+northstar connect GB --server SERVER_HOSTNAME_FROM_THE_LIST
+northstar disconnect             # Ordinary Meshnet remains on
+northstar status --json
+northstar countries
+northstar recents
+northstar pause 15
+northstar resume
+northstar quickconnect GB        # Separate from the startup country
+northstar quick
+northstar protocol openvpn_udp
+northstar groups                 # Availability for the configured protocol
+northstar group double_vpn
+northstar group standard
+northstar protocol nordlynx
+northstar quantum on
+northstar quantum status         # Requested and active are separate
+```
+
+Countries, cities and exact servers are checked against Nord's returned metadata. `UK` is accepted as `GB`. Standard and Double VPN support the three configured transports; Onion over VPN requires explicitly selecting OpenVPN. A specialty request without an eligible server fails; it never falls back to Standard.
+
+`connect` waits for an observed tunnel connection. `--timeout 60` changes its default 45-second wait; a timeout does not cancel the service's recovery intent, so inspect `status` before retrying. JSON success goes to stdout and errors to stderr. Exit codes are `0` success, `1` operation failure, `2` usage error and `3` service unavailable. CLI commands never open a window or change focus.
+
+## Status
+
+Northstar is experimental and is **not a claim of complete NordVPN feature parity**.
+
+- **Tested in a virtual machine only.** Runtime checks ran in a macOS 27 virtual machine. No macOS 15 runtime, physical MacBook lid sleep or broad real-network testing has been done.
+- **Not notarized.** Builds use local ad-hoc signatures. There is no Developer ID signature, notarization or automatic update feed.
+- **Some paths are implemented but not fully verified**, including a complete new browser sign-in on 0.7, direct peer-to-peer Meshnet traffic with a second real device, and file transfers with an official NordVPN client.
+- **Not implemented:** NordWhisper, obfuscated servers, Dedicated IP, Dedicated Server, split tunneling and a per-app kill switch. Threat Protection and Nord's other security products are out of scope.
+- **IPv4 exit only.** IPv6 is routed into the protected path to prevent bypass; that does not provide IPv6 internet service.
+- **Meshnet can stay relayed.** While the VPN is connected with the kill switch off, Meshnet traffic is relayed by design. Devices behind symmetric or carrier-grade NAT are also relayed.
+- **OpenVPN sign-in can be refused for a while.** In testing, Nord sometimes refused OpenVPN sign-in for several minutes while NordLynx kept working. Northstar keeps retrying; switch to NordLynx if it does not recover.
+
+## Build and install
+
+Requirements: an Apple Silicon Mac, macOS 15 or later, Xcode with the macOS 26 SDK or later (Swift 6), and stable Rust through [rustup](https://rustup.rs). The packaging script downloads pinned dependencies into the project folder and bundles OpenVPN and the file-transfer helper. It installs nothing system-wide.
+
+```sh
+make app
+```
+
+Copy `dist/Northstar.app` to `/Applications/Northstar.app`, open it, and choose **Account > Install background service**, approving the macOS administrator prompt. The equivalent Terminal command is:
+
+```sh
+sudo sh /Applications/Northstar.app/Contents/Resources/install-service.sh "$(id -u)"
+```
+
+The installer adds the root networking service, the `northstar` command, OpenVPN, the transfer helper and Northstar's PF hooks. It preserves unrelated PF rules and refuses custom PF configurations it cannot extend safely.
+
+To upgrade, quit the old Northstar, replace the complete app bundle, then choose **Account > Update background service** (or run the installer command again). Updating only the app leaves the old service and CLI in place. Account state, Meshnet identity and preferences are preserved.
+
+The official NordVPN app can stay installed and signed in. Avoid connecting both at once: Northstar rejects conflicting routes.
+
+<details>
+<summary><strong>Install on another Mac over SSH</strong></summary>
+
+Build on one Mac and install the bundle on another. Replace `USER@HOST` with the destination. On the build Mac:
+
+```sh
+make app
+ditto -c -k --sequesterRsrc --keepParent dist/Northstar.app .build/Northstar-0.7.0.zip
+scp .build/Northstar-0.7.0.zip USER@HOST:~/
+ssh -t USER@HOST
+```
+
+Quit an existing Northstar on the destination first. In that SSH session:
+
+```sh
+(
+  set -eu
+  northstar_install_dir=$(mktemp -d "$HOME/Downloads/Northstar-install.XXXXXX")
+  ditto -x -k "$HOME/Northstar-0.7.0.zip" "$northstar_install_dir"
+  codesign --verify --deep --strict "$northstar_install_dir/Northstar.app"
+  if [ -d /Applications/Northstar.app ]; then
+    sudo mv /Applications/Northstar.app "/Applications/Northstar-previous-$(date +%Y%m%d-%H%M%S).app"
+  fi
+  sudo ditto "$northstar_install_dir/Northstar.app" /Applications/Northstar.app
+  sudo sh /Applications/Northstar.app/Contents/Resources/install-service.sh "$(id -u)"
+  rm -rf "$northstar_install_dir"
+  open -a /Applications/Northstar.app --args --background
+)
+```
+
+The last command needs a logged-in desktop session on the destination.
+
+</details>
+
+## Sign in
+
+**Account** offers private browser sign-in and an access-token field. Browser sign-in uses a system authentication session, so your password stays with Nord. For token login, generate an access token in your Nord account and enter it in the secure field, or use the Terminal:
+
+```sh
+northstar login                  # Hidden input, never a token argument
+```
+
+Automation can use `northstar login --token-stdin`. Keep credentials out of shell arguments, history and shared logs. Private account state is stored under `/var/db/northstar/` with root-only permissions. Enabling Meshnet registers Northstar as a separate device; it does not import or replace the official app's identity.
+
+Browser sign-in cannot work while the kill switch blocks ordinary browser access. Northstar asks for an explicit protection change instead of silently allowing every browser endpoint.
+
+## Startup and recovery
+
+Settings has **Start at login**, independent VPN and Meshnet startup switches, an **Auto-connect location** and a separate **Quick connect location**. Startup can target the last country, a recommendation or a fixed country.
+
+```sh
+northstar autoconnect vpn on
+northstar autoconnect meshnet on
+northstar autoconnect country GB
+northstar autoconnect status
+```
+
+The root service starts at boot independently of the app. While a connection is requested, it retries after internet loss, path changes and wake. A manual disconnect stays off for that session, and a timed pause resumes at its saved deadline.
+
+Trusted networks skip automatic VPN connections while leaving manual Connect available. Recognition uses a router fingerprint, not proof of network identity, so a spoofed router can be recognized.
+
+**Quit Northstar** (or ⌘Q) stops the app, VPN, Meshnet, file transfers and the networking service. Quit is different from logout: your login and Meshnet identity stay saved. After Quit or `northstar service stop`, read-only commands report that the service is unavailable without waking networking.
+
+## Kill switch and DNS
+
+| Setting | Behavior |
+|---|---|
+| Off | No kill-switch blocking. Tunnel routes alone are not a persistent firewall. |
+| During VPN use (`auto`) | Blocks direct internet while VPN or a Meshnet exit is requested, including during recovery. Disconnect, Pause and Quit release it. |
+| Keep blocked (`strict`) | Keeps direct internet blocked after Disconnect, Pause and Quit until you turn it off. |
+
+Exceptions cover loopback, Northstar's tunnel traffic, narrow connection and API bootstrap endpoints, and required local network maintenance. **Allow local network access** additionally allows private and link-local traffic. Custom DNS accepts up to three IP addresses; `.nord` names keep their separate Meshnet resolver.
+
+Protection begins when the service arms it, not at a guaranteed early-boot boundary, and an administrator or another firewall manager can change PF policy.
+
+## Meshnet and files
+
+```sh
+northstar meshnet on
+northstar meshnet devices
+northstar meshnet invitations
+northstar meshnet route PEER_ID  # The peer must grant traffic routing
+northstar meshnet route off
+northstar meshnet host on
+northstar meshnet host off
+northstar files status
+northstar files receive on
+northstar files send PEER_IP /path/to/file
+northstar files accept TRANSFER_ID /existing/save/folder
+```
+
+Removing your own device unregisters it account-wide; removing an external device only unlinks it from this Mac. Invitations and permission changes are real account actions, and the app explains each before you confirm.
+
+Selecting a Meshnet exit disconnects the ordinary VPN. Hosting shares this Mac's IPv4 connection only with individually permitted devices, and needs the VPN, Meshnet exit routing and **Keep blocked** to be off.
+
+## Remove
+
+Turn off **Start at login**, quit Northstar, then run the bundled uninstaller. Account state is kept unless you add `--purge`. Log out first only if you intend to unregister this Meshnet device. This does not remove the official NordVPN app.
+
+```sh
+sudo sh /Applications/Northstar.app/Contents/Resources/uninstall-service.sh "$(id -u)"
+```
+
+## License
+
+Northstar is free software licensed under the **GNU Affero General Public License, version 3 only** (`AGPL-3.0-only`). See [LICENSE](LICENSE). Anyone who distributes Northstar or a changed version must offer its source under the same license, and so must anyone who lets people use a changed version over a network. It is distributed without any warranty.
+
+Bundled NordSecurity code and the `northstar-transport` crate stay under `GPL-3.0-only`, which section 13 of both licenses allows to be combined with Northstar, and other dependencies keep their own licenses.
+
+Northstar is not an official Nord Security product. NordVPN, NordLynx and Meshnet are trademarks of their respective owners. Dependency licenses and attribution are recorded in [NOTICE](NOTICE).

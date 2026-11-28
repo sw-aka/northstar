@@ -1,0 +1,18 @@
+.build/
+.swiftpm/
+.DS_Store
+dist/
+*.log
+
+.private/
+*.pem
+*.p12
+*.p8
+.env
+.env.*
+
+__pycache__/
+*.py[cod]
+
+# Cargo output from crates built outside the shared target directory.
+target/

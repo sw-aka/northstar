@@ -1,0 +1,264 @@
+
+["package"]
+"name" = "telio-core"
+"version" = "0.1.0"
+"authors" = ["info@nordvpn.com"]
+"edition" = "2018"
+"license" = "GPL-3.0-only"
+"repository" = "https://github.com/NordSecurity/libtelio"
+
+["features"]
+"default" = ["enable_ens", "enable_firewall"]
+"pretend_to_be_macos" = ["telio-model/pretend_to_be_macos"]
+"enable_ens" = ["telio-proto/enable_ens"]
+"enable_firewall" = ["telio-firewall"]
+
+["dependencies"]
+"cfg-if" = "1.0.4"
+"libloading" = "0.9.0"
+
+["dependencies"."anyhow"]
+"version" = "1"
+
+["dependencies"."async-trait"]
+"version" = "0.1"
+
+["dependencies"."base64"]
+"version" = "0.23"
+
+["dependencies"."enum-map"]
+"version" = "3.1.0"
+
+["dependencies"."futures"]
+"version" = "0.3.32"
+
+["dependencies"."ipnet"]
+"version" = "2.12"
+"features" = ["serde"]
+
+["dependencies"."lazy_static"]
+"version" = "1.5"
+
+["dependencies"."num_cpus"]
+"version" = "1"
+
+["dependencies"."parking_lot"]
+"version" = "0.12"
+
+["dependencies"."serde_json"]
+"version" = "1.0"
+
+["dependencies"."rand"]
+"version" = "0.10.1"
+
+["dependencies"."thiserror"]
+"version" = "2"
+
+["dependencies"."tokio"]
+"version" = ">=1.22"
+"features" = ["full"]
+
+["dependencies"."tracing"]
+"version" = "0.1"
+"features" = ["max_level_trace", "release_max_level_debug"]
+
+["dependencies"."tracing-subscriber"]
+"version" = "0.3"
+"features" = ["local-time", "env-filter"]
+
+["dependencies"."uniffi"]
+"version" = "0.28.3"
+
+["dependencies"."uuid"]
+"version" = "1.23"
+"features" = ["v4"]
+
+["dependencies"."wireguard-uapi"]
+"git" = "https://github.com/NordSecurity/wireguard-uapi-rs.git"
+"rev" = "47f0275ca3a1358402021b61bdf3ac23880d5661"
+"features" = ["ciphers_extension", "xplatform", "zeroize"]
+"default-features" = false
+
+["dependencies"."telio-crypto"]
+"version" = "0.1.0"
+"git" = "https://github.com/NordSecurity/libtelio.git"
+"rev" = "d65e452e6fc37ab2f5cc18ef72a40f50f9506785"
+
+["dependencies"."telio-dns"]
+"version" = "0.1.0"
+"git" = "https://github.com/NordSecurity/libtelio.git"
+"rev" = "d65e452e6fc37ab2f5cc18ef72a40f50f9506785"
+
+["dependencies"."telio-network-monitors"]
+"version" = "0.1.0"
+"git" = "https://github.com/NordSecurity/libtelio.git"
+"rev" = "d65e452e6fc37ab2f5cc18ef72a40f50f9506785"
+
+["dependencies"."telio-firewall"]
+"version" = "0.1.0"
+"git" = "https://github.com/NordSecurity/libtelio.git"
+"rev" = "d65e452e6fc37ab2f5cc18ef72a40f50f9506785"
+"optional" = true
+
+["dependencies"."telio-lana"]
+"version" = "0.1.0"
+"git" = "https://github.com/NordSecurity/libtelio.git"
+"rev" = "d65e452e6fc37ab2f5cc18ef72a40f50f9506785"
+
+["dependencies"."telio-model"]
+"version" = "0.1.0"
+"git" = "https://github.com/NordSecurity/libtelio.git"
+"rev" = "d65e452e6fc37ab2f5cc18ef72a40f50f9506785"
+
+["dependencies"."telio-nurse"]
+"version" = "0.1.0"
+"git" = "https://github.com/NordSecurity/libtelio.git"
+"rev" = "d65e452e6fc37ab2f5cc18ef72a40f50f9506785"
+
+["dependencies"."telio-proto"]
+"version" = "0.1.0"
+"git" = "https://github.com/NordSecurity/libtelio.git"
+"rev" = "d65e452e6fc37ab2f5cc18ef72a40f50f9506785"
+
+["dependencies"."telio-proxy"]
+"version" = "0.1.0"
+"git" = "https://github.com/NordSecurity/libtelio.git"
+"rev" = "d65e452e6fc37ab2f5cc18ef72a40f50f9506785"
+
+["dependencies"."telio-pq"]
+"version" = "0.1.0"
+"git" = "https://github.com/NordSecurity/libtelio.git"
+"rev" = "d65e452e6fc37ab2f5cc18ef72a40f50f9506785"
+
+["dependencies"."telio-relay"]
+"version" = "0.1.0"
+"git" = "https://github.com/NordSecurity/libtelio.git"
+"rev" = "d65e452e6fc37ab2f5cc18ef72a40f50f9506785"
+
+["dependencies"."telio-sockets"]
+"version" = "0.1.0"
+"git" = "https://github.com/NordSecurity/libtelio.git"
+"rev" = "d65e452e6fc37ab2f5cc18ef72a40f50f9506785"
+
+["dependencies"."telio-starcast"]
+"version" = "0.1.0"
+"git" = "https://github.com/NordSecurity/libtelio.git"
+"rev" = "d65e452e6fc37ab2f5cc18ef72a40f50f9506785"
+
+["dependencies"."telio-task"]
+"version" = "0.1.0"
+"git" = "https://github.com/NordSecurity/libtelio.git"
+"rev" = "d65e452e6fc37ab2f5cc18ef72a40f50f9506785"
+
+["dependencies"."telio-traversal"]
+"version" = "0.1.0"
+"git" = "https://github.com/NordSecurity/libtelio.git"
+"rev" = "d65e452e6fc37ab2f5cc18ef72a40f50f9506785"
+
+["dependencies"."telio-utils"]
+"version" = "0.1.0"
+"git" = "https://github.com/NordSecurity/libtelio.git"
+"rev" = "d65e452e6fc37ab2f5cc18ef72a40f50f9506785"
+
+["dependencies"."telio-wg"]
+"version" = "0.1.0"
+"git" = "https://github.com/NordSecurity/libtelio.git"
+"rev" = "d65e452e6fc37ab2f5cc18ef72a40f50f9506785"
+
+["dependencies"."once_cell"]
+"version" = "1"
+
+["dependencies"."nat-detect"]
+"git" = "https://github.com/NordSecurity/nat-detect.git"
+"tag" = "v0.1.10"
+"default-features" = false
+
+["dependencies"."time"]
+"version" = "0.3"
+"features" = ["formatting"]
+
+["dependencies"."itertools"]
+"version" = "0.15"
+
+["dependencies"."northstar-transport"]
+"path" = "../northstar-transport"
+
+["target"]
+
+["target"."cfg(target_os = \"android\")"]
+
+["target"."cfg(target_os = \"android\")"."dependencies"]
+"jni" = "0.22"
+
+["target"."cfg(target_os = \"android\")"."dependencies"."rustls-platform-verifier"]
+"version" = "0.7.0"
+
+["target"."cfg(windows)"]
+
+["target"."cfg(windows)"."dependencies"]
+
+["target"."cfg(windows)"."dependencies"."winapi"]
+"version" = "0.3"
+"features" = ["netioapi", "ws2def", "cfgmgr32", "setupapi", "winreg", "iphlpapi", "errhandlingapi", "ifdef", "ntdef", "winerror"]
+
+["dev-dependencies"]
+
+["dev-dependencies"."maplit"]
+"version" = "1"
+
+["dev-dependencies"."mockall"]
+"version" = "0.15"
+
+["dev-dependencies"."rstest"]
+"version" = "0.27.0"
+
+["dev-dependencies"."tokio"]
+"version" = ">=1.22"
+"features" = ["test-util"]
+
+["dev-dependencies"."telio-dns"]
+"version" = "0.1.0"
+"git" = "https://github.com/NordSecurity/libtelio.git"
+"rev" = "d65e452e6fc37ab2f5cc18ef72a40f50f9506785"
+"features" = ["mockall"]
+
+["dev-dependencies"."telio-firewall"]
+"version" = "0.1.0"
+"git" = "https://github.com/NordSecurity/libtelio.git"
+"rev" = "d65e452e6fc37ab2f5cc18ef72a40f50f9506785"
+"features" = ["mockall"]
+
+["dev-dependencies"."telio-nurse"]
+"version" = "0.1.0"
+"git" = "https://github.com/NordSecurity/libtelio.git"
+"rev" = "d65e452e6fc37ab2f5cc18ef72a40f50f9506785"
+"features" = ["mockall"]
+
+["dev-dependencies"."telio-proxy"]
+"version" = "0.1.0"
+"git" = "https://github.com/NordSecurity/libtelio.git"
+"rev" = "d65e452e6fc37ab2f5cc18ef72a40f50f9506785"
+"features" = ["mockall"]
+
+["dev-dependencies"."telio-pq"]
+"version" = "0.1.0"
+"git" = "https://github.com/NordSecurity/libtelio.git"
+"rev" = "d65e452e6fc37ab2f5cc18ef72a40f50f9506785"
+"features" = ["mockall"]
+
+["dev-dependencies"."telio-traversal"]
+"version" = "0.1.0"
+"git" = "https://github.com/NordSecurity/libtelio.git"
+"rev" = "d65e452e6fc37ab2f5cc18ef72a40f50f9506785"
+"features" = ["mockall"]
+
+["dev-dependencies"."telio-utils"]
+"version" = "0.1.0"
+"git" = "https://github.com/NordSecurity/libtelio.git"
+"rev" = "d65e452e6fc37ab2f5cc18ef72a40f50f9506785"
+
+["dev-dependencies"."telio-wg"]
+"version" = "0.1.0"
+"git" = "https://github.com/NordSecurity/libtelio.git"
+"rev" = "d65e452e6fc37ab2f5cc18ef72a40f50f9506785"
+"features" = ["mockall", "test-adapter"]

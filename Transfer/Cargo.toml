@@ -1,0 +1,33 @@
+[package]
+name = "northstar-transfer"
+version = "0.7.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+slog = "2.7"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "signal"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+zeroize = "1"
+drop-transfer = { git = "https://github.com/NordSecurity/libdrop.git", rev = "f66c5262002d221f1c607c8e7a71ce16e6c5e7d0" }
+drop-auth = { git = "https://github.com/NordSecurity/libdrop.git", rev = "f66c5262002d221f1c607c8e7a71ce16e6c5e7d0" }
+drop-config = { git = "https://github.com/NordSecurity/libdrop.git", rev = "f66c5262002d221f1c607c8e7a71ce16e6c5e7d0" }
+drop-storage = { git = "https://github.com/NordSecurity/libdrop.git", rev = "f66c5262002d221f1c607c8e7a71ce16e6c5e7d0" }
+drop-analytics = { git = "https://github.com/NordSecurity/libdrop.git", rev = "f66c5262002d221f1c607c8e7a71ce16e6c5e7d0" }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
+
+# macOS 27 rejects misaligned LINKEDIT entries produced by Rust's stripping of
+# some proc-macro dylibs (rust-lang/rust#157750). These are build-only artifacts;
+# keep their metadata intact while retaining stripping for the shipped helper.
+[profile.release.build-override]
+strip = false

@@ -1,0 +1,56 @@
+Northstar is an independent client, not an official Nord Security product.
+NordVPN, NordLynx, and Meshnet are trademarks of their respective owners.
+
+Northstar's own code is licensed under AGPL-3.0-only; see LICENSE. The
+components below keep their own licenses. Section 13 of the GNU GPL version 3
+and of the GNU AGPL version 3 permits combining the two. The GPL version 3 text
+is in the LICENSE file of each GPL-3.0-only crate in Vendor/ and bundled under
+Contents/Resources/Licenses.
+
+Networking uses NordSecurity/libtelio, GPL-3.0-only:
+https://github.com/NordSecurity/libtelio
+Pinned revision: d65e452e6fc37ab2f5cc18ef72a40f50f9506785
+Cargo.lock records the transitive dependencies and their source revisions.
+The telio-core, telio-wg and telio-traversal crates at that exact revision are
+vendored for explicit per-device physical transport authorization. Their original
+GPL-3.0-only licenses, file hashes and local changes are retained in Vendor/ and
+bundled under Contents/Resources/Licenses/<crate>. Northstar's dependency-free
+northstar-transport capability crate is GPL-3.0-only; its license and README are
+bundled alongside them. These adaptations do not change the wire protocol or
+cryptography.
+
+Meshnet peer permissions use a statically linked adaptation of libtelio's
+public Rust firewall, GPL-3.0-only, from revision:
+d54bd9fa8d4161197a8cc6a8d94f390299b2b492
+The current libtelio revision's dynamic firewall requires a private library.
+Vendor/telio-firewall contains the public source, compatibility changes,
+license, upstream file hashes and provenance. Its license and provenance are
+also bundled under Contents/Resources/Licenses/telio-firewall.
+The companion telio-network-monitors adaptation at the current libtelio pin
+invalidates packet policy on failed interface reads and retries boundedly.
+Its GPL-3.0-only license, original source hashes and local changes are recorded
+in Vendor/telio-network-monitors and bundled under the matching Licenses path.
+
+WireGuard transport uses NordSecurity/neptun, BSD-3-Clause, from tag v3.0.6:
+https://github.com/NordSecurity/neptun
+Pinned revision: ce185155e1639403cc40e01260d0830065a49555
+Vendor/neptun preserves that public crate and rejects disallowed peer source
+routes before stateful inbound firewall callbacks.
+The Meshnet adaptation also gates physical sends and endpoint roaming against
+the owning device's current transport scope. Original file hashes and
+local changes are documented with its license and bundled under
+Contents/Resources/Licenses/neptun.
+
+Meshnet file transfers use NordSecurity/libdrop, GPL-3.0-only:
+https://github.com/NordSecurity/libdrop
+Pinned revision: f66c5262002d221f1c607c8e7a71ce16e6c5e7d0
+Transfer/Cargo.lock records its transitive dependencies.
+
+OpenVPN 2.7.8 is built from the community source release with static OpenSSL
+3.5.9. Their licenses and exact source URLs/checksums are bundled in
+Contents/Resources/Licenses. See scripts/build-openvpn.sh for reproducible builds.
+
+The world map uses Natural Earth 1:110m land geometry (public domain):
+https://www.naturalearthdata.com/about/terms-of-use/
+Source: https://github.com/nvkelso/natural-earth-vector/blob/master/geojson/ne_110m_land.geojson
+The app's interface and icon are original to this project.
