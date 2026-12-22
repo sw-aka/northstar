@@ -39,6 +39,13 @@ use std::{
     time::Duration,
 };
 
+/// The release version, set by `NORTHSTAR_VERSION` at build time. Local builds
+/// without it report the same development version as the app and CLI.
+pub(crate) const VERSION: &str = match option_env!("NORTHSTAR_VERSION") {
+    Some(version) => version,
+    None => "0.0.0-dev",
+};
+
 const MAX_FRAME: usize = 64 * 1024;
 fn peer_uid(stream: &UnixStream) -> Result<u32> {
     let (mut uid, mut gid) = (0, 0);
@@ -83,7 +90,7 @@ fn run() -> Result<()> {
         return Ok(());
     }
     if args == ["--version"] {
-        println!("northstard {}", env!("CARGO_PKG_VERSION"));
+        println!("northstard {VERSION}");
         return Ok(());
     }
     if unsafe { libc::geteuid() } != 0 {

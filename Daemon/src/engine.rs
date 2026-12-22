@@ -968,7 +968,7 @@ impl Engine {
         };
         let location = self.server.as_ref().and_then(|s| s.locations.first());
         Status {
-            version: env!("CARGO_PKG_VERSION"),
+            version: crate::VERSION,
             source: "libtelio",
             logged_in: self.saved.token.is_some() && !self.saved.auth_required,
             auth_required: self.saved.auth_required,

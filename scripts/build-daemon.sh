@@ -11,7 +11,8 @@ mkdir -p "$ROOT/.build"
 if command -v protoc >/dev/null 2>&1; then
     PROTOC=$(command -v protoc)
 else
-    BOOTSTRAP_OUTPUT=$(cargo +stable run --quiet --locked --manifest-path "$ROOT/BuildSupport/protoc-bootstrap/Cargo.toml")
+    # Its own target directory, so CI can cache it apart from the service.
+    BOOTSTRAP_OUTPUT=$(CARGO_TARGET_DIR="$ROOT/.build/protoc-bootstrap" cargo +stable run --quiet --locked --manifest-path "$ROOT/BuildSupport/protoc-bootstrap/Cargo.toml")
     PROTOC=$(printf '%s\n' "$BOOTSTRAP_OUTPUT" | sed -n '1p')
 fi
 export PROTOC

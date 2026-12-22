@@ -145,11 +145,7 @@ pub fn client_builder() -> reqwest::blocking::ClientBuilder {
         .pool_max_idle_per_host(0)
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
-        .user_agent(concat!(
-            "Northstar/",
-            env!("CARGO_PKG_VERSION"),
-            " (independent macOS client)"
-        ))
+        .user_agent(format!("Northstar/{} (independent macOS client)", crate::VERSION))
 }
 
 #[cfg(test)]

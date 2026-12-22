@@ -571,7 +571,7 @@ impl NordApi {
                 .basic_auth("token", Some(token))
                 .json(&serde_json::json!({
                     "public_key": key.to_string(), "hardware_identifier": hardware_id,
-                    "os": "macos", "os_version": concat!("Northstar ", env!("CARGO_PKG_VERSION")),
+                    "os": "macos", "os_version": format!("Northstar {}", crate::VERSION),
                     "traffic_routing_supported": false
                 })),
         )?;

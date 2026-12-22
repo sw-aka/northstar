@@ -21,7 +21,7 @@ A menu bar app, a `northstar` command line and a background service, built on No
 
 ## VPN and Meshnet, in one place
 
-Northstar 0.7 is a standalone client: it does not need, control or replace the official NordVPN app, and it keeps its own Nord login and Meshnet device identity.
+Northstar is a standalone client: it does not need, control or replace the official NordVPN app, and it keeps its own Nord login and Meshnet device identity.
 
 - **One overview.** VPN and Meshnet sit side by side, with your recent countries below. Connect, pause for a set time, or switch location without leaving the page.
 - **Stays out of the way.** Closing the window keeps Northstar in the menu bar. It can start at login with the window closed and reconnect on its own after sleep or a network change.
@@ -103,12 +103,29 @@ Countries, cities and exact servers are checked against Nord's returned metadata
 Northstar is experimental and is **not a claim of complete NordVPN feature parity**.
 
 - **Tested in a virtual machine only.** Runtime checks ran in a macOS 27 virtual machine. No macOS 15 runtime, physical MacBook lid sleep or broad real-network testing has been done.
-- **Not notarized.** Builds use local ad-hoc signatures. There is no Developer ID signature, notarization or automatic update feed.
-- **Some paths are implemented but not fully verified**, including a complete new browser sign-in on 0.7, direct peer-to-peer Meshnet traffic with a second real device, and file transfers with an official NordVPN client.
+- **Not notarized.** Releases are signed with the project's own self-signed certificate, and builds you make yourself are ad-hoc signed. There is no Developer ID signature, notarization or automatic update feed, so Gatekeeper blocks a downloaded copy until you allow it.
+- **Some paths are implemented but not fully verified**, including a complete new browser sign-in in this version, direct peer-to-peer Meshnet traffic with a second real device, and file transfers with an official NordVPN client.
 - **Not implemented:** NordWhisper, obfuscated servers, Dedicated IP, Dedicated Server, split tunneling and a per-app kill switch. Threat Protection and Nord's other security products are out of scope.
 - **IPv4 exit only.** IPv6 is routed into the protected path to prevent bypass; that does not provide IPv6 internet service.
 - **Meshnet can stay relayed.** While the VPN is connected with the kill switch off, Meshnet traffic is relayed by design. Devices behind symmetric or carrier-grade NAT are also relayed.
 - **OpenVPN sign-in can be refused for a while.** In testing, Nord sometimes refused OpenVPN sign-in for several minutes while NordLynx kept working. Northstar keeps retrying; switch to NordLynx if it does not recover.
+
+## Install a release
+
+Each release on GitHub has `Northstar-VERSION.zip`, its `.sha256` checksum and a `.build.json` manifest that records the source commit, the checksum of every bundled program and the signing certificate. Every release is numbered higher than the one before.
+
+In the folder with the downloaded files:
+
+```sh
+shasum -a 256 -c Northstar-VERSION.zip.sha256
+ditto -x -k Northstar-VERSION.zip .
+codesign --verify --deep --strict Northstar.app
+codesign -d --extract-certificates=northstar-certificate Northstar.app
+shasum -a 1 northstar-certificate0    # Must match scripts/signing-certificate.sha1
+xattr -dr com.apple.quarantine Northstar.app
+```
+
+Take the expected hash from `scripts/signing-certificate.sha1` in the repository, not from the release itself: anyone who could replace the archive could replace its manifest too. The last command tells Gatekeeper to open this copy, which it otherwise refuses because the release is not notarized. Run it only after the checks above pass. Then install it as described below, starting from "Copy `dist/Northstar.app`" with the extracted `Northstar.app`.
 
 ## Build and install
 
@@ -117,6 +134,8 @@ Requirements: an Apple Silicon Mac, macOS 15 or later, Xcode with the macOS 26 S
 ```sh
 make app
 ```
+
+This is a development build: it reports version `0.0.0-dev` and is ad-hoc signed. To give it a version and a signature, set `NORTHSTAR_VERSION` (for example `1.0.0`) and `NORTHSTAR_SIGN_IDENTITY` (a code-signing identity's SHA-1 hash or name from `security find-identity -p codesigning`) before `make app`.
 
 Copy `dist/Northstar.app` to `/Applications/Northstar.app`, open it, and choose **Account > Install background service**, approving the macOS administrator prompt. The equivalent Terminal command is:
 
@@ -137,8 +156,8 @@ Build on one Mac and install the bundle on another. Replace `USER@HOST` with the
 
 ```sh
 make app
-ditto -c -k --sequesterRsrc --keepParent dist/Northstar.app .build/Northstar-0.7.0.zip
-scp .build/Northstar-0.7.0.zip USER@HOST:~/
+ditto -c -k --sequesterRsrc --keepParent dist/Northstar.app .build/Northstar.zip
+scp .build/Northstar.zip USER@HOST:~/
 ssh -t USER@HOST
 ```
 
@@ -148,7 +167,7 @@ Quit an existing Northstar on the destination first. In that SSH session:
 (
   set -eu
   northstar_install_dir=$(mktemp -d "$HOME/Downloads/Northstar-install.XXXXXX")
-  ditto -x -k "$HOME/Northstar-0.7.0.zip" "$northstar_install_dir"
+  ditto -x -k "$HOME/Northstar.zip" "$northstar_install_dir"
   codesign --verify --deep --strict "$northstar_install_dir/Northstar.app"
   if [ -d /Applications/Northstar.app ]; then
     sudo mv /Applications/Northstar.app "/Applications/Northstar-previous-$(date +%Y%m%d-%H%M%S).app"

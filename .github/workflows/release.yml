@@ -1,0 +1,142 @@
+name: Release
+
+# Builds, signs and publishes a release from main. Run it from the Actions tab
+# with the version to release; it refuses a version that is not higher than
+# every earlier release. Releases build from scratch, without caches.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version, MAJOR.MINOR.PATCH (for example 1.0.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+# Three jobs on separate runners. The version job picks the number; it runs only
+# this repository's scripts, so it may hold the write token it needs to see
+# draft releases. The build job runs every build script and dependency but has
+# a read-only token and never sees the signing key. The signing job gets the
+# key but runs no build code, only codesign on the uploaded bundle.
+jobs:
+  version:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Refuse to run in the development repository
+        run: |
+          if [ -f PUBLIC_EXPORT.md ]; then
+            echo "::error::Releases are published from the public repository; the development repository publishes test builds."
+            exit 1
+          fi
+      - name: Check the version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED: ${{ inputs.version }}
+        run: |
+          set -eu
+          version=$(sh scripts/ci-version.sh release "$REQUESTED")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    runs-on: macos-26
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Refuse to run in the development repository
+        run: |
+          if [ -f PUBLIC_EXPORT.md ]; then
+            echo "::error::Releases are published from the public repository; the development repository publishes test builds."
+            exit 1
+          fi
+      - name: Install stable Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Build
+        env:
+          NORTHSTAR_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -eu
+          sh scripts/package-app.sh release
+          ditto -c -k --norsrc --keepParent dist/Northstar.app "$RUNNER_TEMP/Northstar-unsigned.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: northstar-unsigned
+          path: ${{ runner.temp }}/Northstar-unsigned.zip
+          retention-days: 1
+          if-no-files-found: error
+
+  sign:
+    needs: [version, build]
+    runs-on: macos-26
+    timeout-minutes: 20
+    # The signing secrets live in this environment, which only main may use.
+    environment: signing
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Refuse to run in the development repository
+        run: |
+          if [ -f PUBLIC_EXPORT.md ]; then
+            echo "::error::Releases are published from the public repository; the development repository publishes test builds."
+            exit 1
+          fi
+      # Check again just before publishing, including a re-run of this job alone.
+      - name: Check the version is still unused
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          sh scripts/ci-version.sh release "$VERSION" >/dev/null
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: northstar-unsigned
+          path: ${{ runner.temp }}/unsigned
+      - name: Unpack the unsigned bundle
+        run: sh scripts/ci-unpack-bundle.sh "$RUNNER_TEMP/unsigned/Northstar-unsigned.zip" dist
+      - name: Import the signing certificate
+        env:
+          NORTHSTAR_SIGNING_P12_BASE64: ${{ secrets.NORTHSTAR_SIGNING_P12_BASE64 }}
+          NORTHSTAR_SIGNING_P12_PASSWORD: ${{ secrets.NORTHSTAR_SIGNING_P12_PASSWORD }}
+        run: sh scripts/ci-import-signing.sh
+      - name: Sign and archive
+        env:
+          NORTHSTAR_VERSION: ${{ needs.version.outputs.version }}
+        run: python3 scripts/package-release.py --sign-only --expect-certificate scripts/signing-certificate.sha1
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh release create "v$VERSION" \
+            "dist/Northstar-$VERSION.zip" "dist/Northstar-$VERSION.zip.sha256" "dist/Northstar-$VERSION.build.json" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Northstar $VERSION" \
+            --notes "Signed with the project's self-signed certificate; not notarized. Check the archive against its .sha256 file before installing."
+      - name: Remove the signing keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/northstar-signing.keychain-db" 2>/dev/null || true

@@ -26,6 +26,13 @@ use tokio::{
 use uuid::Uuid;
 use zeroize::Zeroize;
 
+/// The release version, set by `NORTHSTAR_VERSION` at build time. Local builds
+/// without it report the same development version as the app and CLI.
+pub(crate) const VERSION: &str = match option_env!("NORTHSTAR_VERSION") {
+    Some(version) => version,
+    None => "0.0.0-dev",
+};
+
 const MAX_FRAME: usize = 65536;
 const MAX_TRANSFERS: usize = 32;
 const IDLE_SHUTDOWN_GRACE: Duration = Duration::from_secs(30);
@@ -1177,7 +1184,7 @@ async fn run() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let command = args.next().unwrap_or_else(|| "--help".into());
     if command == "--version" {
-        println!("northstar-transfer {}", env!("CARGO_PKG_VERSION"));
+        println!("northstar-transfer {VERSION}");
         return Ok(());
     }
     if command == "--help" {

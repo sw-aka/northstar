@@ -255,11 +255,7 @@ impl MeshApi {
                 .connect_timeout(Duration::from_secs(6))
                 .pool_max_idle_per_host(0)
                 .redirect(reqwest::redirect::Policy::none())
-                .user_agent(concat!(
-                    "Northstar/",
-                    env!("CARGO_PKG_VERSION"),
-                    " (independent macOS client)"
-                ))
+                .user_agent(format!("Northstar/{} (independent macOS client)", crate::VERSION))
                 .build()
                 .map_err(|_| anyhow::anyhow!("Cannot initialize Meshnet account requests"))?,
             base: API.into(),

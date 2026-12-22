@@ -2,8 +2,12 @@ import Foundation
 import NorthstarCore
 import Darwin
 
+// Release builds embed an Info.plist with the version in the executable; see
+// scripts/package-app.sh. A plain `swift build` reports the development version.
+let northstarVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0-dev"
+
 let help = """
-Northstar 0.7.0 - standalone NordVPN and Meshnet client for macOS
+Northstar \(northstarVersion) - standalone NordVPN and Meshnet client for macOS
 
 Usage: northstar <command> [options]
 
@@ -222,7 +226,7 @@ func run() throws {
     if options.command == "help" { print(help); return }
     if options.command == "version" {
         struct Version: Encodable { let name: String; let version: String; let engine: String }
-        let version = Version(name: "Northstar", version: "0.7.0", engine: "libtelio")
+        let version = Version(name: "Northstar", version: northstarVersion, engine: "libtelio")
         if options.json { try json(version) } else { print("\(version.name) \(version.version) (\(version.engine))") }
         return
     }
