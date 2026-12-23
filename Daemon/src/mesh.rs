@@ -5,12 +5,60 @@
 
 use anyhow::{bail, Context, Result};
 use reqwest::blocking::{Client, RequestBuilder, Response};
+use reqwest::header::{HeaderMap, HeaderValue, CONTENT_TYPE};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{io::Read, net::IpAddr, time::Duration};
 use uuid::Uuid;
 
 const API: &str = "https://api.nordvpn.com/v1/meshnet/machines";
 const MAX_RESPONSE: u64 = 4 * 1024 * 1024;
+const MAX_ERROR_RESPONSE: u64 = 16 * 1024;
+
+/// Nord answered that it did not carry out a request.
+#[derive(Debug)]
+pub struct Refused {
+    pub message: &'static str,
+    /// HTTP status and, if Nord gave one, its numeric error code.
+    pub status: Option<(u16, Option<u32>)>,
+}
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.message)?;
+        match self.status {
+            Some((status, Some(code))) => write!(f, " (HTTP {status}, Nord code {code})"),
+            Some((status, None)) => write!(f, " (HTTP {status})"),
+            None => Ok(()),
+        }
+    }
+}
+impl std::error::Error for Refused {}
+/// Only the number: the message in the body is never shown or logged.
+fn error_code(response: Response) -> Option<u32> {
+    #[derive(Deserialize)]
+    struct Body {
+        errors: Code,
+    }
+    #[derive(Deserialize)]
+    struct Code {
+        code: u32,
+    }
+    serde_json::from_reader::<_, Body>(response.take(MAX_ERROR_RESPONSE))
+        .ok()
+        .map(|body| body.errors.code)
+}
+/// Authorize a change (any request but a read) in the form of Nord's own client,
+/// which also names the app and platform in `Nord-Agent`. Northstar gives its own
+/// name there. Nord refused changes in the Basic form that reads use.
+pub fn authorize_change(request: RequestBuilder, token: &str) -> RequestBuilder {
+    let agent = format!(r#"{{"App":"Northstar","Platform":"macOS","AppVersion":"{}"}}"#, crate::VERSION);
+    let mut headers = HeaderMap::new();
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    if let Ok(agent) = HeaderValue::from_str(&agent) {
+        headers.insert("nord-agent", agent);
+    }
+    // `headers` replaces the content type of a JSON body instead of repeating it.
+    request.headers(headers).bearer_auth(format!("token:{token}"))
+}
 
 fn null_default<'de, D, T>(deserializer: D) -> std::result::Result<T, D::Error>
 where
@@ -139,58 +187,11 @@ impl PeerChanges {
     }
 }
 
-/// These are grants to the invited device, never requests to change its grants
-/// to us. Default is no access; the caller must deliberately choose each grant.
-#[derive(Clone, Default, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct InvitationPermissions {
-    pub allow_incoming_connections: bool,
-    pub allow_peer_traffic_routing: bool,
-    pub allow_peer_local_network_access: bool,
-    pub allow_peer_send_files: bool,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-pub struct MeshInvitation {
-    /// A one-invitation identifier, not the user's Nord access token.
-    #[serde(alias = "token")]
-    pub identifier: String,
-    pub email: String,
-    #[serde(default)]
-    pub os: String,
-    #[serde(default)]
-    pub expires_at: Option<String>,
-    #[serde(default)]
-    pub allow_incoming_connections: bool,
-    #[serde(default)]
-    pub allow_peer_traffic_routing: bool,
-    #[serde(default)]
-    pub allow_peer_local_network_access: bool,
-    // Older API responses omit the fileshare grant. Preserve unknown instead of
-    // presenting a missing field as an authoritative denial.
-    #[serde(default)]
-    pub allow_peer_send_files: Option<bool>,
-}
-
-#[derive(Serialize)]
-pub struct MeshInvitations {
-    pub sent: Vec<MeshInvitation>,
-    pub received: Vec<MeshInvitation>,
-}
-
-#[derive(Clone, Copy, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum InvitationAction {
-    Accept,
-    Reject,
-    Revoke,
-}
-
 fn machine_id(value: &str) -> Result<String> {
     let id = Uuid::parse_str(value)
-        .map_err(|_| anyhow::anyhow!("Invalid Meshnet device or invitation identifier"))?;
+        .map_err(|_| anyhow::anyhow!("Invalid Meshnet device identifier"))?;
     if id.is_nil() {
-        bail!("Invalid Meshnet device or invitation identifier");
+        bail!("Invalid Meshnet device identifier");
     }
     Ok(id.hyphenated().to_string())
 }
@@ -208,22 +209,6 @@ fn validate_nickname(value: &str) -> Result<()> {
         || value.contains("--")
     {
         bail!("Device names can contain up to 25 letters, numbers or single hyphens, with a letter or number at each end");
-    }
-    Ok(())
-}
-
-fn validate_email(value: &str) -> Result<()> {
-    let parts: Vec<_> = value.split('@').collect();
-    if value.len() > 254
-        || !value.is_ascii()
-        || value
-            .bytes()
-            .any(|c| c.is_ascii_whitespace() || c.is_ascii_control())
-        || parts.len() != 2
-        || parts[0].is_empty()
-        || parts[1].is_empty()
-    {
-        bail!("Enter a valid email address for the Meshnet invitation");
     }
     Ok(())
 }
@@ -271,22 +256,28 @@ impl MeshApi {
     }
 
     fn response(&self, request: RequestBuilder) -> Result<Response> {
-        // Never propagate reqwest errors: URLs may contain invitation IDs and
+        // Never propagate reqwest errors: URLs may contain device IDs and
         // transport error strings may include private request information.
         let response = request
             .send()
             .map_err(|_| anyhow::anyhow!("Cannot reach Nord's Meshnet API"))?;
-        match response.status().as_u16() {
-            200..=299 => Ok(response),
-            401 => Err(crate::auth::AuthenticationRejected.into()),
-            403 => bail!("Nord did not allow this Meshnet operation"),
+        let status = response.status().as_u16();
+        if (200..300).contains(&status) {
+            return Ok(response);
+        }
+        let refused = |message| Refused { message, status: Some((status, error_code(response))) };
+        match status {
+            401 => Err(anyhow::Error::new(crate::auth::AuthenticationRejected)
+                .context(refused("Nord did not accept this request"))),
+            403 => Err(refused("Nord did not allow this Meshnet operation").into()),
             404 => bail!(
-                "The Meshnet device or invitation is no longer available. Refresh and try again"
+                "The Meshnet device is no longer available. Refresh and try again"
             ),
-            409 => {
-                bail!("This Meshnet change conflicts with an existing device, name or invitation")
-            }
-            429 => bail!("Nord is limiting Meshnet requests. Wait before trying again"),
+            409 => Err(refused(
+                "This Meshnet change conflicts with an existing device or name",
+            )
+            .into()),
+            429 => Err(refused("Nord is limiting Meshnet requests. Wait before trying again").into()),
             status => bail!("Nord's Meshnet API returned HTTP {status}"),
         }
     }
@@ -327,26 +318,27 @@ impl MeshApi {
         })
     }
 
+    /// The peers come from the map, as in Nord's own client. Every change starts
+    /// with this read, so a refusal here would look like a refused change.
     pub fn peers(&self, token: &str, machine: &str) -> Result<Vec<MeshDevice>> {
-        let mut peers: Vec<MeshDevice> = self.json(
-            self.client
-                .get(format!("{}/peers", self.machine_path(machine)?))
-                .basic_auth("token", Some(token)),
-        )?;
-        sort_peers(&mut peers);
-        Ok(peers)
+        Ok(self.overview(token, machine)?.peers)
     }
 
     fn peer(&self, token: &str, machine: &str, peer: &str) -> Result<MeshDevice> {
+        self.find_peer(token, machine, peer)?
+            .context("The Meshnet device is no longer available. Refresh and try again")
+    }
+
+    fn find_peer(&self, token: &str, machine: &str, peer: &str) -> Result<Option<MeshDevice>> {
         let peer = machine_id(peer)?;
         let machine = machine_id(machine)?;
         if peer == machine {
             bail!("Use this device's name setting to edit Northstar itself");
         }
-        self.peers(token, &machine)?
+        Ok(self
+            .peers(token, &machine)?
             .into_iter()
-            .find(|p| p.identifier.eq_ignore_ascii_case(&peer))
-            .context("The Meshnet device is no longer available. Refresh and try again")
+            .find(|p| p.identifier.eq_ignore_ascii_case(&peer)))
     }
 
     pub fn update_peer(
@@ -358,16 +350,12 @@ impl MeshApi {
     ) -> Result<()> {
         let current = self.peer(token, machine, peer)?;
         let update = changes.merge(&current)?;
-        self.response(
-            self.client
-                .patch(format!(
-                    "{}/peers/{}",
-                    self.machine_path(machine)?,
-                    machine_id(peer)?
-                ))
-                .basic_auth("token", Some(token))
-                .json(&update),
-        )?;
+        let request = self.client.patch(format!(
+            "{}/peers/{}",
+            self.machine_path(machine)?,
+            machine_id(peer)?
+        ));
+        self.response(authorize_change(request, token).json(&update))?;
         Ok(())
     }
 
@@ -377,9 +365,7 @@ impl MeshApi {
         // The machine PATCH schema includes endpoints/support; preserve both
         // rather than accidentally clearing reachability or advertising routing.
         self.response(
-            self.client
-                .patch(self.machine_path(machine)?)
-                .basic_auth("token", Some(token))
+            authorize_change(self.client.patch(self.machine_path(machine)?), token)
                 .json(&serde_json::json!({
                     "nickname": nickname,
                     "endpoints": map.endpoints,
@@ -396,99 +382,31 @@ impl MeshApi {
         if map.device.traffic_routing_supported == supported {
             return Ok(());
         }
-        self.response(self.client.patch(self.machine_path(machine)?).basic_auth("token",Some(token))
+        self.response(authorize_change(self.client.patch(self.machine_path(machine)?), token)
             .json(&serde_json::json!({"nickname":map.device.nickname,"endpoints":map.endpoints,"traffic_routing_supported":supported})))?;
         Ok(())
     }
 
-    /// Removing one's own other device unregisters it account-wide. Removing an
-    /// external device only unpairs it. Caller must obtain an explicit choice.
+    /// Removing one's own other device unregisters it account-wide. A device of
+    /// another account is refused. Caller must obtain an explicit choice.
     /// This method can never unregister this Northstar device.
-    pub fn remove_peer(&self, token: &str, machine: &str, peer: &str) -> Result<()> {
-        let current = self.peer(token, machine, peer)?;
-        let path = if current.is_local {
-            self.machine_path(peer)?
-        } else {
-            format!(
-                "{}/peers/{}",
-                self.machine_path(machine)?,
-                machine_id(peer)?
-            )
+    /// With `repeated`, an earlier refused attempt may still have removed the
+    /// device, so a missing one is a success.
+    pub fn remove_peer(&self, token: &str, machine: &str, peer: &str, repeated: bool) -> Result<()> {
+        let current = match self.find_peer(token, machine, peer)? {
+            Some(device) => device,
+            None if repeated => return Ok(()),
+            None => bail!("The Meshnet device is no longer available. Refresh and try again"),
         };
-        self.response(self.client.delete(path).basic_auth("token", Some(token)))?;
-        Ok(())
-    }
-
-    pub fn invitations(&self, token: &str, machine: &str) -> Result<MeshInvitations> {
-        let path = self.machine_path(machine)?;
-        let sent = self.json(
-            self.client
-                .get(format!("{path}/invitations/sent"))
-                .basic_auth("token", Some(token)),
-        )?;
-        let received = self.json(
-            self.client
-                .get(format!("{path}/invitations/received"))
-                .basic_auth("token", Some(token)),
-        )?;
-        Ok(MeshInvitations { sent, received })
-    }
-
-    pub fn invite(
-        &self,
-        token: &str,
-        machine: &str,
-        email: &str,
-        permissions: &InvitationPermissions,
-    ) -> Result<()> {
-        validate_email(email)?;
-        let mut body =
-            serde_json::to_value(permissions).context("Cannot prepare Meshnet invitation")?;
-        body.as_object_mut()
-            .context("Cannot prepare Meshnet invitation")?
-            .insert("email".into(), email.into());
-        self.response(
-            self.client
-                .post(format!("{}/invitations", self.machine_path(machine)?))
-                .basic_auth("token", Some(token))
-                .json(&body),
-        )?;
-        Ok(())
-    }
-
-    pub fn respond_invitation(
-        &self,
-        token: &str,
-        machine: &str,
-        invitation: &str,
-        action: InvitationAction,
-        permissions: Option<&InvitationPermissions>,
-    ) -> Result<()> {
-        let path = format!(
-            "{}/invitations/{}",
-            self.machine_path(machine)?,
-            machine_id(invitation)?
-        );
-        let request = match action {
-            InvitationAction::Accept => {
-                let permissions = permissions
-                    .context("Choose permissions before accepting the Meshnet invitation")?;
-                self.client.post(format!("{path}/accept")).json(permissions)
+        if !current.is_local {
+            // Nothing was sent, so the running Meshnet connections stay valid.
+            return Err(Refused {
+                message: "This device belongs to another Nord account, and Northstar can only remove your own devices",
+                status: None,
             }
-            InvitationAction::Reject => {
-                if permissions.is_some() {
-                    bail!("Rejecting an invitation does not accept permissions");
-                }
-                self.client.post(format!("{path}/reject"))
-            }
-            InvitationAction::Revoke => {
-                if permissions.is_some() {
-                    bail!("Revoking an invitation does not accept permissions");
-                }
-                self.client.delete(path)
-            }
-        };
-        self.response(request.basic_auth("token", Some(token)))?;
+            .into());
+        }
+        self.response(authorize_change(self.client.delete(self.machine_path(peer)?), token))?;
         Ok(())
     }
 }

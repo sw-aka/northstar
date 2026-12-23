@@ -27,13 +27,13 @@ Northstar is a standalone client: it does not need, control or replace the offic
 - **Stays out of the way.** Closing the window keeps Northstar in the menu bar. It can start at login with the window closed and reconnect on its own after sleep or a network change.
 - **Three ways to connect.** NordLynx through Nord's open-source [libtelio](https://github.com/NordSecurity/libtelio), plus bundled OpenVPN over UDP or TCP. Post-quantum NordLynx, Double VPN and Onion over VPN are available too.
 - **A kill switch that says what it does.** macOS PF rules block direct internet during VPN use, or stay blocked until you turn them off. A protection error is shown as an error, never as "protected".
-- **A real command line.** Most actions in the app are also `northstar` commands, with JSON output and meaningful exit codes for scripts. Browser sign-in, Start at login and notifications are set in the app.
+- **A real command line.** Most actions in the app are also `northstar` commands, with JSON output and meaningful exit codes for scripts. Start at login and notifications are set in the app.
 
 The screenshots on this page show the real interface with invented sample data.
 
 ## Choose where you appear
 
-Search countries, then drill into cities and individual servers. Recent countries stay one click away in the window, the menu bar and the CLI. Startup and Quick Connect each remember their own location.
+Search countries and cities, then drill into individual servers. Recent countries stay one click away in the window, the menu bar and the CLI. Startup and Quick Connect each remember their own location.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/locations-dark.png">
@@ -43,7 +43,9 @@ Search countries, then drill into cities and individual servers. Recent countrie
 
 ## Reach your own devices
 
-Meshnet links your devices directly, with or without a VPN connection. Manage nicknames, per-device permissions and invitations, route your traffic through a device that allows it, or share this Mac's connection with devices you pick.
+Meshnet links your devices directly, with or without a VPN connection. Manage nicknames and per-device permissions, route your traffic through a device that allows it, or share this Mac's connection with devices you pick.
+
+> **Not tested on real devices yet:** direct connections, routing through another device, sharing this Mac's connection, and file transfers with the official NordVPN app. See [Status](#status).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/devices-dark.png">
@@ -96,6 +98,8 @@ northstar quantum status         # Requested and active are separate
 
 Countries, cities and exact servers are checked against Nord's returned metadata. `UK` is accepted as `GB`. Standard and Double VPN support the three configured transports; Onion over VPN requires explicitly selecting OpenVPN. A specialty request without an eligible server fails; it never falls back to Standard.
 
+If a server does not answer within about 20 seconds (30 with OpenVPN, 60 with post-quantum), Northstar tries the next one in the country or city you chose, in the order Nord recommends them, best first. It starts again from the best once all have failed. A server you picked yourself is retried instead.
+
 `connect` waits for an observed tunnel connection. `--timeout 60` changes its default 45-second wait; a timeout does not cancel the service's recovery intent, so inspect `status` before retrying. JSON success goes to stdout and errors to stderr. Exit codes are `0` success, `1` operation failure, `2` usage error and `3` service unavailable. CLI commands never open a window or change focus.
 
 ## Status
@@ -104,7 +108,11 @@ Northstar is experimental and is **not a claim of complete NordVPN feature parit
 
 - **Tested in a virtual machine only.** Runtime checks ran in a macOS 27 virtual machine. No macOS 15 runtime, physical MacBook lid sleep or broad real-network testing has been done.
 - **Not notarized.** Releases are signed with the project's own self-signed certificate, and builds you make yourself are ad-hoc signed. There is no Developer ID signature, notarization or automatic update feed, so Gatekeeper blocks a downloaded copy until you allow it.
-- **Some paths are implemented but not fully verified**, including a complete new browser sign-in in this version, direct peer-to-peer Meshnet traffic with a second real device, and file transfers with an official NordVPN client.
+- **Not tested on real devices.** These are included, but have never been tried with a second real device:
+  - direct Meshnet connections (Northstar goes back to Nord's relay when one does not work)
+  - routing your internet through another device
+  - sharing this Mac's internet connection
+  - file transfers with the official NordVPN app
 - **Not implemented:** NordWhisper, obfuscated servers, Dedicated IP, Dedicated Server, split tunneling and a per-app kill switch. Threat Protection and Nord's other security products are out of scope.
 - **IPv4 exit only.** IPv6 is routed into the protected path to prevent bypass; that does not provide IPv6 internet service.
 - **Meshnet can stay relayed.** While the VPN is connected with the kill switch off, Meshnet traffic is relayed by design. Devices behind symmetric or carrier-grade NAT are also relayed.
@@ -185,15 +193,15 @@ The last command needs a logged-in desktop session on the destination.
 
 ## Sign in
 
-**Account** offers private browser sign-in and an access-token field. Browser sign-in uses a system authentication session, so your password stays with Nord. For token login, generate an access token in your Nord account and enter it in the secure field, or use the Terminal:
+**Account** has an access-token field. Generate an access token in your Nord account and enter it there, or use the Terminal:
 
 ```sh
 northstar login                  # Hidden input, never a token argument
 ```
 
-Automation can use `northstar login --token-stdin`. Keep credentials out of shell arguments, history and shared logs. Private account state is stored under `/var/db/northstar/` with root-only permissions. Enabling Meshnet registers Northstar as a separate device; it does not import or replace the official app's identity.
+Automation can use `northstar login --token-stdin`. If the Meshnet device Northstar used on this Mac is not in the account, add `--new-meshnet-device` to add a new one. Keep credentials out of shell arguments, history and shared logs. Private account state is stored under `/var/db/northstar/` with root-only permissions. Enabling Meshnet registers Northstar as a separate device; it does not import or replace the official app's identity.
 
-Browser sign-in cannot work while the kill switch blocks ordinary browser access. Northstar asks for an explicit protection change instead of silently allowing every browser endpoint.
+The kill switch can block the browser you need to create a token. **Account** then offers to turn it off; Northstar never does that by itself.
 
 ## Startup and recovery
 
@@ -210,7 +218,7 @@ The root service starts at boot independently of the app. While a connection is 
 
 Trusted networks skip automatic VPN connections while leaving manual Connect available. Recognition uses a router fingerprint, not proof of network identity, so a spoofed router can be recognized.
 
-**Quit Northstar** (or ⌘Q) stops the app, VPN, Meshnet, file transfers and the networking service. Quit is different from logout: your login and Meshnet identity stay saved. After Quit or `northstar service stop`, read-only commands report that the service is unavailable without waking networking.
+**Quit Northstar** (or ⌘Q) stops the app, VPN, Meshnet, file transfers and the networking service. It asks first while the VPN or Meshnet is on, whatever the kill switch setting. To stay connected, close the window instead. Quit is different from logout: your login and Meshnet identity stay saved. After Quit or `northstar service stop`, read-only commands report that the service is unavailable without waking networking.
 
 ## Kill switch and DNS
 
@@ -218,7 +226,7 @@ Trusted networks skip automatic VPN connections while leaving manual Connect ava
 |---|---|
 | Off | No kill-switch blocking. Tunnel routes alone are not a persistent firewall. |
 | During VPN use (`auto`) | Blocks direct internet while VPN or a Meshnet exit is requested, including during recovery. Disconnect, Pause and Quit release it. |
-| Keep blocked (`strict`) | Keeps direct internet blocked after Disconnect, Pause and Quit until you turn it off. |
+| Keep blocked (`strict`) | Keeps direct internet blocked after Disconnect, Pause and Quit until you turn it off. Quit in the app can unblock it until Northstar opens again or the Mac restarts. |
 
 Exceptions cover loopback, Northstar's tunnel traffic, narrow connection and API bootstrap endpoints, and required local network maintenance. **Allow local network access** additionally allows private and link-local traffic. Custom DNS accepts up to three IP addresses; `.nord` names keep their separate Meshnet resolver.
 
@@ -226,21 +234,23 @@ Protection begins when the service arms it, not at a guaranteed early-boot bound
 
 ## Meshnet and files
 
+Not tested on real devices yet: `meshnet route`, `meshnet host`, direct connections, and file transfers with the official NordVPN app.
+
 ```sh
 northstar meshnet on
 northstar meshnet devices
-northstar meshnet invitations
 northstar meshnet route PEER_ID  # The peer must grant traffic routing
 northstar meshnet route off
 northstar meshnet host on
 northstar meshnet host off
+northstar meshnet direct off     # Keep every device on the relay (default: on)
 northstar files status
 northstar files receive on
 northstar files send PEER_IP /path/to/file
 northstar files accept TRANSFER_ID /existing/save/folder
 ```
 
-Removing your own device unregisters it account-wide; removing an external device only unlinks it from this Mac. Invitations and permission changes are real account actions, and the app explains each before you confirm.
+Removing your own device unregisters it account-wide; Northstar does not link or unlink devices of other accounts. Permission changes are real account actions, and the app explains each before you confirm.
 
 Selecting a Meshnet exit disconnects the ordinary VPN. Hosting shares this Mac's IPv4 connection only with individually permitted devices, and needs the VPN, Meshnet exit routing and **Keep blocked** to be off.
 

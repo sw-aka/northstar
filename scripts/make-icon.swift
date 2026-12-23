@@ -13,16 +13,19 @@ for points in [16, 32, 128, 256, 512] {
         context.scaleBy(x: CGFloat(size) / 1024, y: CGFloat(size) / 1024)
         context.addPath(CGPath(roundedRect: CGRect(x: 75, y: 75, width: 874, height: 874), cornerWidth: 190, cornerHeight: 190, transform: nil))
         context.clip()
-        let colors = [CGColor(red: 0.13, green: 0.29, blue: 0.88, alpha: 1), CGColor(red: 0.05, green: 0.10, blue: 0.29, alpha: 1)] as CFArray
+        // The app's purple with the north star from the menu bar.
+        let colors = [CGColor(red: 0.58, green: 0.51, blue: 0.78, alpha: 1), CGColor(red: 0.27, green: 0.22, blue: 0.43, alpha: 1)] as CFArray
         let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1])!
-        context.drawLinearGradient(gradient, start: CGPoint(x: 120, y: 940), end: CGPoint(x: 920, y: 90), options: [])
-        context.setFillColor(CGColor(red: 0.64, green: 0.78, blue: 1, alpha: 1))
-        context.beginPath(); context.move(to: CGPoint(x: 190, y: 310)); context.addLine(to: CGPoint(x: 436, y: 653))
-        context.addLine(to: CGPoint(x: 657, y: 310)); context.closePath(); context.fillPath()
+        context.drawLinearGradient(gradient, start: CGPoint(x: 512, y: 949), end: CGPoint(x: 512, y: 75), options: [])
         context.setFillColor(CGColor(gray: 1, alpha: 1))
-        context.beginPath(); context.move(to: CGPoint(x: 395, y: 310)); context.addLine(to: CGPoint(x: 641, y: 638))
-        context.addLine(to: CGPoint(x: 849, y: 310)); context.closePath(); context.fillPath()
-        context.fillEllipse(in: CGRect(x: 642, y: 719, width: 56, height: 56))
+        for index in 0..<8 {
+            let distance = index.isMultiple(of: 2) ? 330.0 : 330 * 0.28 * 2.0.squareRoot()
+            let angle = Double(index) * .pi / 4
+            let point = CGPoint(x: 512 + distance * sin(angle), y: 512 + distance * cos(angle))
+            if index == 0 { context.move(to: point) } else { context.addLine(to: point) }
+        }
+        context.closePath()
+        context.fillPath()
         let name = "icon_\(points)x\(points)\(scale == 2 ? "@2x" : "").png"
         let destination = CGImageDestinationCreateWithURL(directory.appendingPathComponent(name) as CFURL, UTType.png.identifier as CFString, 1, nil)!
         CGImageDestinationAddImage(destination, context.makeImage()!, nil)

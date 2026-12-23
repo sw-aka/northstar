@@ -7,15 +7,7 @@ struct LocationsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Choose a location")
-                        .font(.system(size: 28, weight: .semibold))
-                        .foregroundStyle(StudioTheme.text)
-                    Text("Connect to a country, or choose a city and server.")
-                        .font(.callout).foregroundStyle(StudioTheme.secondary)
-                }
-                Spacer(minLength: 16)
+            PageHeader("Locations", subtitle: "Connect to a country, or choose a city and server.") {
                 if !model.countries.isEmpty {
                     Text("\(model.countries.count) countries")
                         .font(.callout).foregroundStyle(StudioTheme.secondary)
@@ -25,12 +17,12 @@ struct LocationsView: View {
                 .background(StudioTheme.surface, in: RoundedRectangle(cornerRadius: 20))
                 .clipShape(RoundedRectangle(cornerRadius: 20))
         }
-        .padding(28)
-        .frame(maxWidth: 960)
+        .padding(.horizontal, 30).padding(.top, 20).padding(.bottom, 28)
+        .frame(maxWidth: 1050)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(StudioTheme.background)
         .tint(StudioTheme.accent)
-        .searchable(text: $search, placement: .toolbar, prompt: "Search countries")
+        .searchable(text: $search, placement: .toolbar, prompt: "Search countries and cities")
     }
 }
 
@@ -53,7 +45,7 @@ struct CountryList: View {
     }
 
     private var canUseLocations: Bool {
-        !model.busy && model.serviceAvailable && model.status?.loggedIn == true
+        !model.showsBusy && model.serviceAvailable && model.status?.loggedIn == true
     }
     private var actionColor: Color {
         canUseLocations ? StudioTheme.accent : Color(nsColor: .disabledControlTextColor)
@@ -62,6 +54,20 @@ struct CountryList: View {
     private var filtered: [ServerCountry] {
         model.countries.filter {
             search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || $0.code.localizedCaseInsensitiveContains(search)
+        }
+    }
+
+    private struct CityMatch: Identifiable {
+        let country: ServerCountry
+        let city: ServerCity
+        var id: UInt64 { city.id }
+    }
+    /// Cities named like the search. One letter would match most of them.
+    private var matchingCities: [CityMatch] {
+        guard search.count > 1 else { return [] }
+        return model.countries.flatMap { country in
+            (country.cities ?? []).filter { $0.name.localizedCaseInsensitiveContains(search) }
+                .map { CityMatch(country: country, city: $0) }
         }
     }
 
@@ -93,18 +99,24 @@ struct CountryList: View {
                             Divider()
                         }
                     }
-                    Text(search.isEmpty ? "All countries" : "Search results")
-                        .font(.callout.weight(.semibold))
-                        .padding(.top, 16)
-                        .padding(.bottom, 8)
-                    Divider()
+                    let cities = matchingCities
+                    if !cities.isEmpty {
+                        sectionTitle("Cities")
+                        ForEach(cities) { match in
+                            cityRow(match).id("city-\(match.id)")
+                            Divider()
+                        }
+                    }
+                    if search.isEmpty || !filtered.isEmpty || cities.isEmpty {
+                        sectionTitle(search.isEmpty ? "All countries" : "Countries")
+                    }
                     ForEach(filtered) { country in
                         countryRow(rowID: "all-\(country.code)", code: country.code, name: country.name, flag: country.flag, details: country)
                             .accessibilityIdentifier("country-\(country.code)")
                             .id("all-\(country.code)")
                         Divider()
                     }
-                    if filtered.isEmpty {
+                    if filtered.isEmpty && cities.isEmpty {
                         emptyState.id("country-empty")
                     }
                 }
@@ -124,12 +136,12 @@ struct CountryList: View {
 
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label(model.countries.isEmpty ? emptyCountriesTitle : "No matching countries",
+            Label(model.countries.isEmpty ? emptyCountriesTitle : "No matching locations",
                   systemImage: model.countries.isEmpty ? "globe" : "magnifyingglass")
                 .font(.headline).foregroundStyle(StudioTheme.text)
             Text(model.countries.isEmpty
                  ? emptyCountriesDetail
-                 : "Try another country name or country code.")
+                 : "Try another country or city name, or a country code.")
                 .font(.callout).foregroundStyle(StudioTheme.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if model.serviceAvailable && model.countries.isEmpty {
@@ -156,8 +168,38 @@ struct CountryList: View {
         return "Try reloading the country list."
     }
 
+    @ViewBuilder private func sectionTitle(_ title: String) -> some View {
+        Text(title).font(.callout.weight(.semibold)).padding(.top, 16).padding(.bottom, 8)
+            .accessibilityAddTraits(.isHeader)
+        Divider()
+    }
+
+    private func cityRow(_ match: CityMatch) -> some View {
+        let connected = model.confirmedVPNConnected && model.status?.countryCode == match.country.code && model.status?.city == match.city.name
+        return Button { model.connect(match.country.code, city: match.city.id) } label: {
+            HStack(spacing: 14) {
+                Text(match.country.flag).font(.system(size: 25)).frame(width: 34).accessibilityHidden(true)
+                Text(match.city.name).font(.body.weight(.medium)).lineLimit(1)
+                Text(match.country.name).font(.callout).foregroundStyle(StudioTheme.secondary).lineLimit(1)
+                Spacer(minLength: 12)
+                if connected {
+                    Label("Connected", systemImage: "checkmark.circle.fill").font(.callout).foregroundStyle(StudioTheme.success)
+                } else {
+                    Text("Connect").font(.callout).foregroundStyle(actionColor)
+                }
+            }.padding(.vertical, 10).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).disabled(!canUseLocations).allowsHitTesting(!connected).focusable(!connected)
+        .accessibilityRemoveTraits(connected ? .isButton : [])
+        .accessibilityLabel(connected ? "\(match.city.name), \(match.country.name), connected" : "Connect to \(match.city.name), \(match.country.name)")
+        .accessibilityIdentifier("city-\(match.id)")
+        .focused($focusedAction, equals: .connect("city-\(match.id)"))
+        .padding(.vertical, 4)
+    }
+
     private func countryRow(rowID: String, code: String, name: String, flag: String, details: ServerCountry?) -> some View {
-        HStack(spacing: 20) {
+        let connected = model.confirmedVPNConnected && model.status?.countryCode == code
+        return HStack(spacing: 20) {
             Button { model.connect(code) } label: {
                 HStack(spacing: 14) {
                     Text(flag).font(.system(size: 25)).frame(width: 34).accessibilityHidden(true)
@@ -166,19 +208,23 @@ struct CountryList: View {
                     if model.status?.countryCode == code && model.status?.vpn != "disconnected" {
                         Label(model.vpnDisplayLabel, systemImage: model.confirmedVPNConnected ? "checkmark.circle.fill" : "clock")
                             .font(.callout)
-                            .foregroundStyle(model.confirmedVPNConnected ? Color.green : StudioTheme.secondary)
+                            .foregroundStyle(model.confirmedVPNConnected ? StudioTheme.success : StudioTheme.secondary)
                     } else {
-                        Text("Connect").font(.callout).foregroundStyle(StudioTheme.accent)
+                        Text("Connect").font(.callout).foregroundStyle(actionColor)
                     }
                 }
                 .padding(.vertical, 10)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain).accessibilityLabel("Connect to \(name)")
+            // Clicking the connected country would only interrupt it. Reconnect is in the context menu.
+            .buttonStyle(.plain).allowsHitTesting(!connected).focusable(!connected)
+            .accessibilityLabel(connected ? "\(name), connected" : "Connect to \(name)")
+            .accessibilityRemoveTraits(connected ? .isButton : [])
             .focused($focusedAction, equals: .connect(rowID))
             if let country = details {
                 Button { browsingCountry = country } label: {
-                    Image(systemName: "ellipsis.circle").font(.title3)
+                    HStack(spacing: 4) { Text("Cities"); Image(systemName: "chevron.right").font(.caption) }
+                        .font(.callout).padding(.vertical, 10).contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless).foregroundStyle(actionColor)
                 .help("Choose city or server in \(name)")
@@ -188,7 +234,7 @@ struct CountryList: View {
         }
         .disabled(!canUseLocations)
         .contextMenu {
-            Button("Connect to \(name)") { model.connect(code) }
+            Button(connected ? "Reconnect to \(name)" : "Connect to \(name)") { model.connect(code) }
                 .disabled(!canUseLocations)
             if let country = details {
                 Button("Choose city or server…") { browsingCountry = country }

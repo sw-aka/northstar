@@ -15,5 +15,7 @@ authenticated discovery retries and epoch provenance. Scope-checked sends stay
 synchronous and nonblocking, but `send_when_writable` first awaits socket
 readiness and retries a bounded number of `WouldBlock` results, as upstream's
 awaited `send_to` did; without it, pings, pongs and STUN requests on a freshly
-registered socket were dropped. Production Mesh Device
+registered socket were dropped. A pong that
+saw one of this Mac's local addresses no longer validates another one; upstream
+could offer the VPN tunnel's own address to a peer. Production Mesh Device
 configuration defaults to a closed scope and supplies a strict instance.

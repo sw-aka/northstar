@@ -622,6 +622,23 @@ impl Device {
         })
     }
 
+    /// Bytes received from each peer since it was added.
+    pub fn received_bytes(&self) -> Result<HashMap<PublicKey, u64>> {
+        self.async_runtime()?.block_on(async {
+            task_exec!(self.rt()?, async move |s| {
+                let wgi = s.entities.wireguard_interface.get_interface().await;
+                Ok(wgi.map(|wgi| {
+                    wgi.peers
+                        .values()
+                        .map(|peer| (peer.public_key, peer.rx_bytes.unwrap_or_default()))
+                        .collect()
+                }))
+            })
+            .await?
+            .map_err(Error::from)
+        })
+    }
+
     pub fn start(&mut self, config: DeviceConfig) -> Result {
         if self.is_running() {
             return Err(Error::AlreadyStarted);

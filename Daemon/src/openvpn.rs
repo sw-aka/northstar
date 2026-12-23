@@ -63,6 +63,9 @@ pub struct Material {
     tls_auth: String,
     pub port: u16,
 }
+/// A server that has not connected by then has failed; the next one is tried.
+const CONNECT_LIMIT: Duration = Duration::from_secs(30);
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum OpenVpnState {
     Connecting,
@@ -647,7 +650,7 @@ impl OpenVpn {
         if !matches!(
             self.state,
             OpenVpnState::Connected { .. } | OpenVpnState::Failed
-        ) && self.started.elapsed() > Duration::from_secs(60)
+        ) && self.started.elapsed() > CONNECT_LIMIT
         {
             self.state = OpenVpnState::Failed;
         }

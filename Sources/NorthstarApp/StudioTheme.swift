@@ -15,6 +15,11 @@ enum StudioTheme {
     static let surface = adaptive(0xFFFFFF, dark: 0x2B2831)
     static let border = adaptive(0xE7E3E8, dark: 0x44404D)
     static let subtle = adaptive(0xF1EFF5, dark: 0x36313F)
+    /// The selected sidebar row, which must stand out from `sidebar`.
+    static let selection = adaptive(0xFFFFFF, dark: 0x564E68)
+    /// Status text. System green and orange are too light to read on light surfaces.
+    static let success = adaptive(0x1A7337, dark: 0x30D158)
+    static let warning = adaptive(0x8A5200, dark: 0xFF9F0A)
     static let illustration = adaptive(0xDFD7EA, dark: 0x5A4E6C)
 
     private static func adaptive(_ light: UInt32, dark: UInt32) -> Color {
@@ -25,6 +30,32 @@ enum StudioTheme {
                            blue: Double(rgb & 255) / 255, alpha: 1)
         })
     }
+}
+
+/// The title at the top of every page, aligned with the content below it.
+struct PageHeader<Trailing: View>: View {
+    let title: String
+    let subtitle: String
+    @ViewBuilder var trailing: Trailing
+
+    init(_ title: String, subtitle: String, @ViewBuilder trailing: () -> Trailing) {
+        self.title = title; self.subtitle = subtitle; self.trailing = trailing()
+    }
+    var body: some View {
+        HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(title).font(.system(size: 31, weight: .regular)).tracking(-0.6)
+                    .foregroundStyle(StudioTheme.text).accessibilityAddTraits(.isHeader)
+                Text(subtitle).font(.callout).foregroundStyle(StudioTheme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            trailing
+        }
+    }
+}
+extension PageHeader where Trailing == EmptyView {
+    init(_ title: String, subtitle: String) { self.init(title, subtitle: subtitle) { EmptyView() } }
 }
 
 struct StudioCard<Content: View>: View {

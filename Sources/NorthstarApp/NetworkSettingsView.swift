@@ -77,7 +77,7 @@ struct NetworkSettingsView: View {
             } else {
                 Text("Update the background service in Account to configure network protection.").font(.callout).foregroundStyle(muted)
             }
-        }.disabled(model.busy || !model.serviceAvailable)
+        }.disabled(model.showsBusy || !model.serviceAvailable)
     }
     private func announce(_ message: String) {
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
@@ -96,15 +96,15 @@ struct ProtectionStatusView: View {
     @ObservedObject var model: AppModel
     var body: some View {
         if model.updatingStatus {
-            Label("Updating protection…", systemImage: "shield").font(.callout).foregroundStyle(.secondary)
+            Label("Updating protection…", systemImage: "shield").font(.callout).foregroundStyle(StudioTheme.secondary)
         } else if model.statusPending {
-            Label("Protection status unavailable", systemImage: "questionmark.circle").font(.callout).foregroundStyle(Color.orange)
+            Label("Protection status unavailable", systemImage: "questionmark.circle").font(.callout).foregroundStyle(StudioTheme.warning)
         } else if let firewall = model.status?.firewall {
             Label {
                 Text(label(firewall)).foregroundStyle(.primary)
             } icon: {
                 Image(systemName: firewall.error != nil ? "exclamationmark.triangle" : firewall.active ? "lock.shield.fill" : "shield")
-                    .foregroundStyle(firewall.error != nil ? Color.red : firewall.active ? Color.green : muted)
+                    .foregroundStyle(firewall.error != nil ? Color.red : firewall.active ? StudioTheme.success : muted)
             }
                 .font(.callout)
                 .accessibilityIdentifier("firewall-status")

@@ -5,6 +5,20 @@ import NorthstarCore
 @MainActor
 final class ConnectionNotifications: NSObject, UNUserNotificationCenterDelegate {
     private lazy var center = UNUserNotificationCenter.current()
+    private var openFiles: (() -> Void)?
+    private static let filesID = "northstar-files"
+    func filesWaiting(open: @escaping () -> Void) {
+        center.delegate = self; openFiles = open
+        post("Files are waiting", "A Meshnet device wants to send you files. Open Northstar to save or decline them.", id: Self.filesID)
+    }
+    func problem(_ message: String) {
+        center.delegate = self
+        post("Northstar needs attention", message, id: "northstar-problem")
+    }
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let id = response.notification.request.identifier
+        await MainActor.run { if id == Self.filesID { openFiles?() } }
+    }
     func requestPermission() async throws -> Bool {
         center.delegate = self
         return try await center.requestAuthorization(options: [.alert, .sound])

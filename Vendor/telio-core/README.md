@@ -11,5 +11,6 @@ The standalone VPN role is explicitly ungated. No protocol or cryptography chang
 Local changes are limited to manifest adaptation (inherited dependencies expanded
 from the same pinned workspace), immutable transport scope threading, exact
 library-owned relay/DNS registration, synchronous physical send checks, bounded
-authenticated discovery retries and epoch provenance. Production Mesh Device configuration defaults to a
+authenticated discovery retries, epoch provenance and a read-only count of the
+bytes received from each peer. Production Mesh Device configuration defaults to a
 closed scope and supplies a strict instance.

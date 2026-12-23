@@ -68,6 +68,10 @@ pub struct PrivateState {
     pub trusted_networks: Vec<crate::network_trust::TrustedNetwork>,
     pub mesh_exit_peer: Option<String>,
     pub mesh_hosting: bool,
+    /// Never let a Meshnet device use a direct path.
+    pub mesh_relay_only: bool,
+    /// Identifiers of devices that have answered a ping.
+    pub mesh_answering: std::collections::BTreeSet<String>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]

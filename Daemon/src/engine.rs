@@ -2,9 +2,11 @@ use crate::{
     api::{City, Country, NordApi, Server, ServerSummary},
     firewall::{Endpoint, Firewall, FirewallStatus, KillSwitchMode, PfPolicy, TransportProtocol},
     mesh::{
-        InvitationAction, InvitationPermissions, MeshApi, MeshInvitations, MeshOverview,
+        MeshApi, MeshOverview,
         PeerChanges,
     },
+    mesh_health::{Contact, MeshActivity, Observation, PeerHealth, Receiving},
+    mesh_ping::Pinger,
     network::{Gateway, Network},
     recovery::{PathState, Retry},
     statistics::{TrafficCounter, TrafficStatistics},
@@ -16,7 +18,8 @@ use anyhow::{bail, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
 use std::{
-    net::IpAddr,
+    collections::{HashMap, HashSet},
+    net::{IpAddr, Ipv4Addr},
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -32,7 +35,12 @@ use telio_model::{config::Config, features::Features, mesh::NodeState};
 pub enum Request {
     Status {},
     Start {},
-    Stop {},
+    Stop {
+        /// Release Keep blocked until the service starts again. The saved mode
+        /// stays, so the next start blocks again.
+        #[serde(default)]
+        unblock: bool,
+    },
     Countries {},
     Cities {
         country: String,
@@ -46,10 +54,8 @@ pub enum Request {
     Login {
         token: String,
     },
-    LoginBegin {},
-    LoginComplete {
-        callback: String,
-    },
+    LoginResetMeshnet {},
+    LoginCancel {},
     Logout {},
     Connect {
         country: Option<String>,
@@ -71,8 +77,10 @@ pub enum Request {
         post_quantum: Option<bool>,
         vpn_group: Option<crate::api::VpnGroup>,
     },
+    MeshDirect {
+        enabled: bool,
+    },
     MeshDevices {},
-    MeshInvitations {},
     FileTransferStart {},
     FileTransferStop {},
     MeshPeerUpdate {
@@ -84,15 +92,6 @@ pub enum Request {
     },
     MeshPeerRemove {
         peer_id: String,
-    },
-    MeshInvite {
-        email: String,
-        permissions: InvitationPermissions,
-    },
-    MeshInvitation {
-        invitation_id: String,
-        action: InvitationAction,
-        permissions: Option<InvitationPermissions>,
     },
     Meshnet {
         enabled: bool,
@@ -125,6 +124,12 @@ pub struct Preferences {
 #[derive(Serialize)]
 pub struct Peer {
     pub connection_type: String,
+    /// Whether the device answers pings. Absent while it is not connected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contact: Option<Contact>,
+    /// Seconds until this Mac contacts the device again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry_in: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub os: Option<String>,
     pub name: String,
@@ -168,6 +173,8 @@ pub struct Status {
     pub paused_until: Option<u64>,
     pub firewall: FirewallStatus,
     pub network_preferences: NetworkPreferences,
+    /// Whether Meshnet devices may use direct paths.
+    pub mesh_direct: bool,
     pub statistics: TrafficStatistics,
     pub post_quantum_active: bool,
     pub vpn_protocol: VpnProtocol,
@@ -199,16 +206,15 @@ pub struct Response {
     pub countries: Option<Vec<Country>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Names a failure the caller can offer to resolve.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cities: Option<Vec<City>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub servers: Option<Vec<ServerSummary>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mesh: Option<MeshOverview>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub invitations: Option<MeshInvitations>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub login_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub groups: Option<Vec<crate::api::GroupAvailability>>,
 }
@@ -253,6 +259,163 @@ impl Response {
         }
     }
 }
+/// Credentials Nord accepted. Do not derive Debug or Serialize.
+enum SignIn {
+    AccessToken(String),
+    Session(crate::oauth::AuthTokens),
+}
+impl SignIn {
+    fn token(&self) -> &str {
+        match self {
+            Self::AccessToken(token) => token,
+            Self::Session(tokens) => &tokens.token,
+        }
+    }
+    fn apply(self, saved: &mut PrivateState) {
+        saved.auth_required = false;
+        saved.renewal_id = None;
+        match self {
+            Self::AccessToken(token) => {
+                saved.token = Some(token);
+                saved.renew_token = None;
+                saved.token_expires_at = None;
+            }
+            Self::Session(tokens) => {
+                saved.token = Some(tokens.token);
+                saved.renew_token = Some(tokens.renew_token);
+                saved.token_expires_at = Some(tokens.expires_at_epoch);
+            }
+        }
+    }
+}
+/// A sign-in Nord accepted while this Mac's saved Meshnet device is gone. It
+/// waits in memory only for the user to allow a new device.
+struct HeldSignIn {
+    sign_in: SignIn,
+    mesh_id: String,
+    held: Instant,
+}
+impl HeldSignIn {
+    const LIFETIME: Duration = Duration::from_secs(10 * 60);
+    fn expired(&self) -> bool {
+        self.held.elapsed() >= Self::LIFETIME
+    }
+    /// The state after the user allowed a new Meshnet device. The old key and
+    /// hardware ID are never registered again, so a different Nord account
+    /// cannot be linked to them. Routing used permissions of the old device.
+    fn into_new_device(self, saved: &PrivateState) -> Result<PrivateState> {
+        anyhow::ensure!(
+            !self.expired() && saved.mesh_id.as_deref() == Some(self.mesh_id.as_str()),
+            "Sign in again before setting up Meshnet"
+        );
+        let mut updated = saved.clone();
+        self.sign_in.apply(&mut updated);
+        updated.mesh_id = None;
+        updated.mesh_key = None;
+        updated.hardware_id = uuid::Uuid::new_v4().to_string();
+        updated.mesh_exit_peer = None;
+        updated.mesh_hosting = false;
+        Ok(updated)
+    }
+}
+/// A lost reply can leave a key that Nord registered but this Mac has no device
+/// ID for. A different sign-in may be another account, so start with a new key.
+fn forget_unconfirmed_device(saved: &mut PrivateState, token: &str) {
+    if saved.mesh_id.is_none() && saved.mesh_key.is_some() && saved.token.as_deref() != Some(token) {
+        saved.mesh_key = None;
+        saved.hardware_id = uuid::Uuid::new_v4().to_string();
+    }
+}
+const LIVE_RENEWAL_INTERVAL: Duration = Duration::from_secs(10 * 60);
+/// Renewing a token that still works can help with one refused request, but a
+/// request that Nord keeps refusing must not renew every time.
+fn live_renewal_due(since_last: Option<Duration>) -> bool {
+    since_last.is_none_or(|elapsed| elapsed >= LIVE_RENEWAL_INTERVAL)
+}
+/// What an HTTP 401 for one request means for the whole sign-in.
+#[derive(Debug, PartialEq, Eq)]
+enum Session {
+    /// There is a new access token. The request can be repeated.
+    Renewed,
+    /// Nord still accepts the token, or could not be asked.
+    Unchanged,
+    /// Nord refused the token and there is no way to renew it.
+    Ended,
+}
+/// `live` is Nord's answer to a plain request with the token. Only a refusal
+/// ends a session: an outage never does.
+fn judge_session(live: Result<()>, renew: Option<impl FnOnce() -> Result<()>>) -> Session {
+    let refused = match &live {
+        Ok(()) => false,
+        Err(error) if crate::auth::rejected(error) => true,
+        Err(_) => return Session::Unchanged,
+    };
+    match renew.map(|renew| renew()) {
+        Some(Ok(())) => Session::Renewed,
+        Some(Err(error)) if refused && crate::auth::rejected(&error) => Session::Ended,
+        None if refused => Session::Ended,
+        _ => Session::Unchanged,
+    }
+}
+/// Run `call`, and once more if Nord refused the token and `check` renewed it.
+/// `check` gets whether it may renew. The error is an authentication rejection
+/// only when the session has ended.
+fn retry_after_renewal<S, T>(
+    state: &mut S,
+    mut call: impl FnMut(&mut S) -> Result<T>,
+    mut check: impl FnMut(&mut S, bool) -> Session,
+) -> Result<T> {
+    let mut status = None;
+    for may_renew in [true, false] {
+        let error = match call(state) {
+            Err(error) if crate::auth::rejected(&error) => error,
+            result => return result,
+        };
+        status = error
+            .downcast_ref::<crate::mesh::Refused>()
+            .and_then(|refused| refused.status)
+            .or(Some((401, None)));
+        match check(state, may_renew) {
+            Session::Renewed => {}
+            Session::Unchanged => break,
+            Session::Ended => return Err(crate::auth::AuthenticationRejected.into()),
+        }
+    }
+    Err(crate::mesh::Refused {
+        message: "Nord did not accept this request, but you are still signed in",
+        status,
+    }
+    .into())
+}
+/// Nord refused a permission change, so the grants in use should still be right.
+#[derive(Debug)]
+struct GrantsUnchanged(String);
+impl GrantsUnchanged {
+    /// `advice` follows Nord's refusal. Any other failure can hide a change.
+    fn if_refused(error: anyhow::Error, advice: &str) -> anyhow::Error {
+        if error.is::<crate::mesh::Refused>() && !crate::auth::rejected(&error) {
+            return Self(format!("{error}{advice}")).into();
+        }
+        error
+    }
+}
+impl std::fmt::Display for GrantsUnchanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for GrantsUnchanged {}
+#[derive(Debug)]
+struct MeshDeviceMissing;
+impl MeshDeviceMissing {
+    const CODE: &'static str = "mesh_device_missing";
+}
+impl std::fmt::Display for MeshDeviceMissing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("You signed in to Nord, but the Meshnet device Northstar used on this Mac is not in that account. Sign in to the account you used before, or set up Northstar's Meshnet again on this Mac.")
+    }
+}
+impl std::error::Error for MeshDeviceMissing {}
 struct OffTransition<'a> {
     firewall: &'a mut Firewall,
     broker: Option<&'a mut crate::mesh_transport::Broker>,
@@ -360,6 +523,40 @@ impl Tunnel {
         result
     }
 }
+/// The servers of the chosen place that failed since one last carried traffic,
+/// so that retries move down Nord's list, best first.
+#[derive(Default)]
+struct FailedServers {
+    failed: Vec<IpAddr>,
+    /// Failed just now, but maybe only because this Mac lost its internet. The
+    /// next probe of the physical path decides; until then nothing is chosen.
+    suspect: Option<IpAddr>,
+}
+impl FailedServers {
+    fn suspect(&mut self, station: IpAddr) {
+        self.suspect = Some(station);
+    }
+    fn undecided(&self) -> bool {
+        self.suspect.is_some()
+    }
+    fn probed(&mut self, internet_works: bool) {
+        if let Some(station) = self.suspect.take() {
+            if internet_works && !self.failed.contains(&station) {
+                self.failed.push(station);
+            }
+        }
+    }
+    /// A failed server is only chosen again when the whole list has failed:
+    /// start a new round from the best one.
+    fn chosen(&mut self, station: IpAddr) {
+        if self.failed.contains(&station) {
+            self.failed.clear();
+        }
+    }
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
 pub struct Engine {
     api: NordApi,
     store: Store,
@@ -369,7 +566,7 @@ pub struct Engine {
     server: Option<Server>,
     vpn_key: Option<PublicKey>,
     vpn_secret: Option<SecretKey>,
-    failed_server: Option<IpAddr>,
+    failed_servers: FailedServers,
     meshmap: Option<Config>,
     countries: Vec<Country>,
     since: Option<u64>,
@@ -400,8 +597,15 @@ pub struct Engine {
     vpn_quantum: bool,
     session_protocol: Option<VpnProtocol>,
     session_group: Option<crate::api::VpnGroup>,
-    pending_login: Option<crate::oauth::PendingLogin>,
+    held_sign_in: Option<HeldSignIn>,
     next_account_renewal: Instant,
+    last_live_renewal: Option<Instant>,
+    mesh_health: HashMap<PublicKey, PeerHealth>,
+    pinger: Option<(String, Pinger)>,
+    mesh_activity: MeshActivity,
+    mesh_receiving: Receiving,
+    /// The library still has to learn who became silent or returned.
+    mesh_map_stale: bool,
     exit_routes: crate::mesh_routing::ExitRouting,
     exit_key: Option<PublicKey>,
     exit_name: Option<String>,
@@ -445,7 +649,7 @@ impl Engine {
             server: None,
             vpn_key: None,
             vpn_secret: None,
-            failed_server: None,
+            failed_servers: FailedServers::default(),
             meshmap: None,
             countries: vec![],
             since: None,
@@ -476,8 +680,14 @@ impl Engine {
             vpn_quantum: false,
             session_protocol: None,
             session_group: None,
-            pending_login: None,
+            held_sign_in: None,
             next_account_renewal: Instant::now(),
+            last_live_renewal: None,
+            mesh_health: HashMap::new(),
+            pinger: None,
+            mesh_activity: MeshActivity::default(),
+            mesh_receiving: Receiving::default(),
+            mesh_map_stale: false,
             exit_key: None,
             exit_name: None,
             exit_retry: Retry::new(Instant::now()),
@@ -604,6 +814,14 @@ impl Engine {
             .as_deref()
             .context("Meshnet is not ready")?
             .to_string();
+        // The library must know the exit, and its traffic must not carry that
+        // of a silent device.
+        let now = Instant::now();
+        for health in self.mesh_health.values_mut() {
+            self.mesh_map_stale |= health.silent();
+            health.wake(now);
+        }
+        self.update_stale_map()?;
         if let Err(error) = self.mesh.device.connect_exit_node(
             Arc::new(telio_core::connection_config::MeshnetConnectionConfigBuilder::new(key))
                 .with_allowed_ips(vec!["0.0.0.0/0".parse()?, "::/0".parse()?])
@@ -811,6 +1029,125 @@ impl Engine {
         }
         Ok(())
     }
+    /// Ping the connected devices, and apply what the answers mean for their
+    /// paths. See `mesh_health`.
+    fn poll_mesh_health(&mut self) -> Result<()> {
+        let (Some(interface), Some(map)) = (&self.mesh.interface, &self.meshmap) else {
+            self.mesh_health.clear();
+            self.pinger = None;
+            return Ok(());
+        };
+        let now = Instant::now();
+        if self.pinger.as_ref().is_none_or(|(name, _)| name != interface) {
+            self.pinger = match Pinger::new(interface) {
+                Ok(pinger) => Some((interface.clone(), pinger)),
+                Err(error) => {
+                    // Without pings nothing may stay silent or use direct.
+                    if let Some(broker) = self.mesh.transport.as_mut() {
+                        broker.allow_direct(HashSet::new());
+                    }
+                    self.mesh_map_stale |= self.mesh_health.values().any(PeerHealth::silent);
+                    self.mesh_health.clear();
+                    self.update_stale_map()?;
+                    return Err(error);
+                }
+            };
+        }
+        let Some((_, pinger)) = &mut self.pinger else { return Ok(()) };
+        let busy = self.mesh_activity.busy(now, interface);
+        if self.mesh_receiving.due(now) {
+            if let Ok(bytes) = self.mesh.device.received_bytes() {
+                self.mesh_receiving.sample(now, bytes);
+            }
+        }
+        // Without a device's own route, its traffic would go to the exit. The
+        // exit itself would become a VPN peer.
+        let may_silence = self.saved.mesh_exit_peer.is_none() && self.exit_key.is_none();
+        let nodes = self.mesh.device.external_nodes().unwrap_or_default();
+        let answers: HashSet<Ipv4Addr> = pinger.receive().into_iter().collect();
+        let peers: Vec<_> = map
+            .peers
+            .iter()
+            .flatten()
+            .map(|peer| {
+                let address = peer.base.ip_addresses.iter().flatten().find_map(|ip| match ip {
+                    IpAddr::V4(ip) => Some(*ip),
+                    IpAddr::V6(_) => None,
+                });
+                (peer.base.public_key, peer.base.identifier.clone(), address)
+            })
+            .collect();
+        self.mesh_health.retain(|key, _| peers.iter().any(|(known, ..)| known == key));
+        let mut known = self.saved.mesh_answering.clone();
+        known.retain(|id| peers.iter().any(|(_, identifier, _)| identifier == id));
+        for (key, identifier, address) in &peers {
+            let health = self
+                .mesh_health
+                .entry(*key)
+                .or_insert_with(|| PeerHealth::new(now, known.contains(identifier)));
+            let node = nodes.iter().find(|node| node.public_key == *key);
+            let was_silent = health.silent();
+            if !was_silent && address.is_some_and(|address| answers.contains(&address)) {
+                health.answered(now);
+            }
+            let ping = health.poll(
+                now,
+                Observation {
+                    connected: node.is_some_and(|node| node.state == NodeState::Connected),
+                    direct: node.is_some_and(|node| {
+                        self.mesh
+                            .transport
+                            .as_ref()
+                            .is_some_and(|broker| broker.connection_type(node) == "direct")
+                    }),
+                    may_silence,
+                    receiving: self.mesh_receiving.from(now, key),
+                    allow_direct: !self.saved.mesh_relay_only,
+                    busy,
+                },
+            );
+            if let (true, Some(address)) = (ping, address) {
+                pinger.send(*address);
+            }
+            self.mesh_map_stale |= was_silent != health.silent();
+            if health.answers() {
+                known.insert(identifier.clone());
+            } else {
+                known.remove(identifier);
+            }
+        }
+        if let Some(broker) = self.mesh.transport.as_mut() {
+            broker.allow_direct(
+                self.mesh_health
+                    .iter()
+                    .filter(|(_, health)| health.direct_allowed())
+                    .map(|(key, _)| key.0)
+                    .collect(),
+            );
+        }
+        self.update_stale_map()?;
+        if known != self.saved.mesh_answering {
+            self.saved.mesh_answering = known;
+            self.store.save(&self.saved)?;
+        }
+        Ok(())
+    }
+    fn update_stale_map(&mut self) -> Result<()> {
+        if self.mesh_map_stale {
+            let effective = self.meshmap.as_ref().map(|map| self.effective_meshmap(map));
+            self.mesh.device.set_config(&effective)?;
+            self.mesh_map_stale = false;
+        }
+        Ok(())
+    }
+    /// Forget everything learned about the devices' paths.
+    fn reset_mesh_health(&mut self) {
+        self.mesh_health.clear();
+        self.pinger = None;
+        self.mesh_activity = MeshActivity::default();
+        self.mesh_receiving = Receiving::default();
+        self.mesh_map_stale = false;
+    }
     fn stop_mesh_device(&mut self) -> Result<()> {
         if let Some(broker) = self.mesh.transport.as_mut() {
             broker.close();
@@ -861,16 +1198,47 @@ impl Engine {
             .as_deref()
             .or(self.vpn.interface.as_deref())
     }
-    fn mesh_api(&mut self) -> Result<(MeshApi, String, String)> {
+    /// Call Nord's Meshnet API for this Mac's device, as `signed_in` does.
+    fn mesh_call<T>(&mut self, mut call: impl FnMut(&MeshApi, &str, &str) -> Result<T>) -> Result<T> {
         self.prepare_api()?;
-        Ok((
-            MeshApi::with_client(self.api.client()),
-            self.token()?.to_string(),
-            self.saved
+        self.signed_in(|engine, token| {
+            let id = engine
+                .saved
                 .mesh_id
-                .clone()
-                .context("Enable Meshnet first to register this device")?,
-        ))
+                .as_deref()
+                .context("Enable Meshnet first to register this device")?;
+            call(&MeshApi::with_client(engine.api.client()), token, id)
+        })
+    }
+    /// Make a call with the saved token. Every authenticated call except a new
+    /// sign-in must go through here: Nord can end an access token early, for
+    /// example after a change to the account's devices, while the session it
+    /// belongs to can still be renewed.
+    fn signed_in<T>(&mut self, mut call: impl FnMut(&Self, &str) -> Result<T>) -> Result<T> {
+        retry_after_renewal(
+            self,
+            |engine| call(engine, engine.token()?),
+            Self::check_session,
+        )
+    }
+    fn check_session(&mut self, may_renew: bool) -> Session {
+        if self.saved.auth_required {
+            return Session::Ended;
+        }
+        let live = self
+            .prepare_api()
+            .and_then(|_| self.api.credentials(self.token()?).map(drop));
+        let renew = may_renew
+            && self.saved.renew_token.is_some()
+            && (live.is_err() || live_renewal_due(self.last_live_renewal.map(|at| at.elapsed())));
+        if renew && live.is_ok() {
+            self.last_live_renewal = Some(Instant::now());
+        }
+        let session = judge_session(live, renew.then_some(|| self.renew_account()));
+        if session == Session::Ended {
+            self.require_sign_in();
+        }
+        session
     }
     fn own_interfaces(&self) -> Vec<&str> {
         self.vpn
@@ -927,7 +1295,16 @@ impl Engine {
             }
         };
         self.observe_vpn_connection(state == "connected");
-        let peers: Vec<Peer> = self
+        let mapped = || self.meshmap.iter().flat_map(|map| map.peers.iter().flatten());
+        let os = |key: PublicKey| {
+            mapped()
+                .find(|peer| peer.base.public_key == key)
+                .and_then(|peer| self.file_peers.iter().find(|device| device.identifier == peer.base.identifier))
+                .map(|device| device.os.clone())
+                .filter(|os| !os.is_empty())
+        };
+        let now = Instant::now();
+        let mut peers: Vec<Peer> = self
             .mesh
             .device
             .external_nodes()
@@ -935,12 +1312,11 @@ impl Engine {
             .into_iter()
             .filter(|n| !n.is_vpn)
             .map(|n| Peer {
-                os: self.meshmap.as_ref()
-                    .and_then(|map| map.peers.as_deref())
-                    .and_then(|peers| peers.iter().find(|peer| peer.base.public_key == n.public_key))
-                    .and_then(|peer| self.file_peers.iter().find(|device| device.identifier == peer.base.identifier))
-                    .map(|device| device.os.clone())
-                    .filter(|os| !os.is_empty()),
+                os: os(n.public_key),
+                contact: self.mesh_health.get(&n.public_key)
+                    .filter(|_| n.state == NodeState::Connected)
+                    .map(|health| health.contact(now)),
+                retry_in: None,
                 connection_type: self.mesh.transport.as_ref()
                     .map(|broker| broker.connection_type(&n))
                     .unwrap_or("unknown").into(),
@@ -957,6 +1333,23 @@ impl Engine {
                 .into(),
             })
             .collect();
+        // The library does not know the devices this Mac is silent towards.
+        if self.mesh.interface.is_some() {
+            peers.extend(mapped().filter_map(|peer| {
+                let health = self.mesh_health.get(&peer.base.public_key)?;
+                Some(Peer {
+                    connection_type: "unknown".into(),
+                    contact: Some(health.contact(now)),
+                    retry_in: Some(health.retry_in(now)?),
+                    os: os(peer.base.public_key),
+                    name: peer.base.nickname.as_ref().filter(|name| !name.is_empty())
+                        .unwrap_or(&peer.base.hostname).as_str().to_owned(),
+                    addresses: peer.base.ip_addresses.clone().unwrap_or_default(),
+                    state: "connecting".into(),
+                })
+            }));
+            peers.sort_by_key(|peer| peer.name.to_lowercase());
+        }
         let scope_summary = self.mesh.transport.as_ref()
             .map(|broker| broker.summary()).unwrap_or_default();
         let mesh_transport = MeshTransportSummary {
@@ -1020,6 +1413,7 @@ impl Engine {
             paused_until: self.saved.paused_until,
             firewall: self.firewall.status(),
             network_preferences: self.saved.network_preferences.clone(),
+            mesh_direct: !self.saved.mesh_relay_only,
             statistics: self.traffic.sample(
                 self.openvpn_interface
                     .as_deref()
@@ -1095,7 +1489,11 @@ impl Engine {
         } else {
             let catalog = self.catalog()?;
             (
-                self.api.credentials(self.token()?)?,
+                // The key is not tied to a server; moving on keeps it.
+                match &self.vpn_secret {
+                    Some(key) => key.clone(),
+                    None => self.signed_in(|engine, token| engine.api.credentials(token))?,
+                },
                 if let Some(id) = self.saved.server_id {
                     self.api
                         .server_by_id_in_group(id, self.saved.network_preferences.vpn_group)?
@@ -1105,13 +1503,16 @@ impl Engine {
                         self.saved.city,
                         self.saved.server_hostname.as_deref(),
                         &catalog,
-                        self.failed_server,
+                        &self.failed_servers.failed,
                         self.saved.network_preferences.vpn_group,
                     )?
                 },
             )
         };
-        let pubkey = server.public_key()?;
+        self.failed_servers.chosen(server.station);
+        let pubkey = server
+            .public_key()
+            .inspect_err(|_| self.suspect_server(server.station))?;
         self.vpn.stop(&self.store)?;
         self.gateway = None;
         self.server = None;
@@ -1203,7 +1604,7 @@ impl Engine {
         self.since = None;
         self.gateway = None;
         self.vpn_secret = None;
-        self.failed_server = None;
+        self.failed_servers.clear();
         self.vpn_started = None;
         self.notify_mesh_path();
         self.sync_firewall()?;
@@ -1226,10 +1627,11 @@ impl Engine {
                 self.saved.city,
                 self.saved.server_hostname.as_deref(),
                 &catalog,
-                self.failed_server,
+                &self.failed_servers.failed,
                 self.saved.network_preferences.vpn_group,
             )?
         };
+        self.failed_servers.chosen(server.station);
         let endpoint = crate::openvpn::Endpoint {
             address: server.station,
             hostname: server.hostname.clone(),
@@ -1237,8 +1639,11 @@ impl Engine {
         };
         self.api.prepare_profile_transport()?;
         self.sync_firewall()?;
-        let material = self.api.openvpn_material(&endpoint)?;
-        let credentials = self.api.openvpn_credentials(self.token()?)?;
+        let material = self
+            .api
+            .openvpn_material(&endpoint)
+            .inspect_err(|_| self.suspect_server(server.station))?;
+        let credentials = self.signed_in(|engine, token| engine.api.openvpn_credentials(token))?;
         self.openvpn_endpoint = Some(Endpoint {
             address: server.station,
             port: material.port,
@@ -1286,6 +1691,7 @@ impl Engine {
             }
             crate::openvpn::OpenVpnState::Failed => {
                 self.suspend_vpn();
+                self.leave_vpn_server();
                 self.vpn_retry.failed(Instant::now());
                 self.error = Some("OpenVPN disconnected; reconnecting".into());
             }
@@ -1338,7 +1744,17 @@ impl Engine {
         Ok(())
     }
     fn effective_meshmap(&self, config: &Config) -> Config {
-        Self::meshmap_hosting(config, self.host.active())
+        self.runtime_meshmap(config, self.host.active())
+    }
+    /// Without the devices this Mac is silent towards for the moment.
+    fn runtime_meshmap(&self, config: &Config, hosting: bool) -> Config {
+        let mut effective = Self::meshmap_hosting(config, hosting);
+        if let Some(peers) = &mut effective.peers {
+            peers.retain(|peer| {
+                !self.mesh_health.get(&peer.base.public_key).is_some_and(PeerHealth::silent)
+            });
+        }
+        effective
     }
     fn meshmap_hosting(config: &Config, hosting: bool) -> Config {
         let mut effective = config.clone();
@@ -1357,7 +1773,7 @@ impl Engine {
             if let Some(map) = &self.meshmap {
                 self.mesh
                     .device
-                    .set_config(&Some(Self::meshmap_hosting(map, false)))?;
+                    .set_config(&Some(self.runtime_meshmap(map, false)))?;
             }
         }
         Ok(())
@@ -1436,8 +1852,7 @@ impl Engine {
         if self.advertised_hosting == Some(enabled) {
             return Ok(());
         }
-        let (api, token, id) = self.mesh_api()?;
-        api.set_routing_supported(&token, &id, enabled)?;
+        self.mesh_call(|api, token, id| api.set_routing_supported(token, id, enabled))?;
         self.advertised_hosting = Some(enabled);
         Ok(())
     }
@@ -1456,24 +1871,26 @@ impl Engine {
             // Save the generated identity before registration so retries use the same key/hardware ID.
             self.saved.mesh_key = Some(key.clone());
             self.store.save(&self.saved)?;
-            self.saved.mesh_id = Some(self.api.register(
-                self.token()?,
-                &key.public(),
-                &self.saved.hardware_id,
-            )?);
+            let id = self.signed_in(|engine, token| {
+                engine.api.register(token, &key.public(), &engine.saved.hardware_id)
+            })?;
+            self.saved.mesh_id = Some(id);
             self.store.save(&self.saved)?;
         }
         self.prepare_api()?;
         let config = if let Some(config) = &self.meshmap {
             config.clone()
         } else {
-            self.api.meshmap(
-                self.token()?,
-                self.saved
-                    .mesh_id
-                    .as_deref()
-                    .context("Missing Meshnet identity")?,
-            )?
+            self.signed_in(|engine, token| {
+                engine.api.meshmap(
+                    token,
+                    engine
+                        .saved
+                        .mesh_id
+                        .as_deref()
+                        .context("Missing Meshnet identity")?,
+                )
+            })?
         };
         let addresses = config.ip_addresses.clone().unwrap_or_default();
         if addresses.is_empty() {
@@ -1482,8 +1899,12 @@ impl Engine {
         let result = (|| {
             self.meshmap = Some(config.clone());
             self.sync_firewall()?;
+            self.reset_mesh_health();
             self.mesh.start(key,&self.store)?;
-            if let Some(broker)=self.mesh.transport.as_mut(){broker.update_map(&config);}
+            if let Some(broker)=self.mesh.transport.as_mut(){
+                broker.update_map(&config);
+                broker.allow_direct(HashSet::new());
+            }
             self.sync_firewall()?;
             self.mesh
                 .device
@@ -1539,7 +1960,7 @@ impl Engine {
                 self.saved.recent_countries.clear();
                 self.store.save(&self.saved)?;
             }
-            Request::Stop {} => {
+            Request::Stop { unblock } => {
                 // Preserve login, Meshnet identity and startup preferences.
                 // Clear both intentions before stopping either tunnel.
                 self.saved.vpn_enabled = false;
@@ -1549,6 +1970,9 @@ impl Engine {
                 let mesh = self.disable_mesh();
                 vpn?;
                 mesh?;
+                if unblock {
+                    self.firewall.release()?;
+                }
             }
             Request::Countries {} => {
                 return Ok(Response {
@@ -1595,18 +2019,9 @@ impl Engine {
                 });
             }
             Request::MeshDevices {} => {
-                let (api, token, id) = self.mesh_api()?;
                 return Ok(Response {
                     ok: true,
-                    mesh: Some(api.overview(&token, &id)?),
-                    ..Default::default()
-                });
-            }
-            Request::MeshInvitations {} => {
-                let (api, token, id) = self.mesh_api()?;
-                return Ok(Response {
-                    ok: true,
-                    invitations: Some(api.invitations(&token, &id)?),
+                    mesh: Some(self.mesh_call(|api, token, id| api.overview(token, id))?),
                     ..Default::default()
                 });
             }
@@ -1622,35 +2037,33 @@ impl Engine {
             Request::FileTransferStop {} => {
                 self.transfers.stop()?;
             }
+            Request::MeshDirect { enabled } => {
+                let mut updated = self.saved.clone();
+                updated.mesh_relay_only = !enabled;
+                self.store.save(&updated)?;
+                self.saved = updated;
+            }
             Request::MeshPeerUpdate { peer_id, changes } => {
-                let (api, token, id) = self.mesh_api()?;
-                api.update_peer(&token, &id, &peer_id, &changes)?;
+                self.mesh_call(|api, token, id| api.update_peer(token, id, &peer_id, &changes))
+                    .map_err(|error| GrantsUnchanged::if_refused(error, ""))?;
                 self.refresh_meshmap()?;
             }
             Request::MeshNickname { nickname } => {
-                let (api, token, id) = self.mesh_api()?;
-                api.rename_self(&token, &id, &nickname)?;
+                self.mesh_call(|api, token, id| api.rename_self(token, id, &nickname))?;
                 self.refresh_meshmap()?;
             }
             Request::MeshPeerRemove { peer_id } => {
-                let (api, token, id) = self.mesh_api()?;
-                api.remove_peer(&token, &id, &peer_id)?;
-                self.refresh_meshmap()?;
-            }
-            Request::MeshInvite { email, permissions } => {
-                let (api, token, id) = self.mesh_api()?;
-                api.invite(&token, &id, &email, &permissions)?;
-            }
-            Request::MeshInvitation {
-                invitation_id,
-                action,
-                permissions,
-            } => {
-                let (api, token, id) = self.mesh_api()?;
-                api.respond_invitation(&token, &id, &invitation_id, action, permissions.as_ref())?;
+                let mut repeated = false;
+                self.mesh_call(|api, token, id| {
+                    api.remove_peer(token, id, &peer_id, std::mem::replace(&mut repeated, true))
+                })
+                .map_err(|error| {
+                    GrantsUnchanged::if_refused(error, ". You can remove the device in your Nord Account on the web, under Meshnet")
+                })?;
                 self.refresh_meshmap()?;
             }
             Request::Login { token } => {
+                self.held_sign_in = None;
                 if token.len() < 16
                     || token.len() > 512
                     || !token
@@ -1660,57 +2073,34 @@ impl Engine {
                     bail!("Invalid account token format");
                 }
                 self.prepare_api()?;
-                self.validate_sign_in(&token)?;
-                let mut updated = self.saved.clone();
-                updated.token = Some(token);
-                updated.auth_required = false;
-                updated.renew_token = None;
-                updated.token_expires_at = None;
-                updated.renewal_id = None;
+                self.finish_sign_in(SignIn::AccessToken(token))?;
+            }
+            Request::LoginResetMeshnet {} => {
+                let updated = self
+                    .held_sign_in
+                    .take()
+                    .context("Sign in again before setting up Meshnet")?
+                    .into_new_device(&self.saved)?;
+                // Stop everything that uses the old device before forgetting it.
+                self.transfers.stop()?;
+                self.suspend_mesh();
                 self.store.save(&updated)?;
                 self.saved = updated;
                 self.resume_after_sign_in();
+                self.sync_firewall()?;
             }
-            Request::LoginBegin {} => {
-                if self.saved.token.is_some() && !self.saved.auth_required {
-                    bail!("Already signed in");
-                }
-                if self.firewall.status().active {
-                    bail!("Turn the kill switch off before signing in through a browser");
-                }
-                self.prepare_api()?;
-                let pending = crate::oauth::begin(&self.api.client())?;
-                let uri = pending.uri.clone();
-                self.pending_login = Some(pending);
-                return Ok(Response {
-                    ok: true,
-                    login_url: Some(uri),
-                    ..Default::default()
-                });
-            }
-            Request::LoginComplete { callback } => {
-                if self.saved.token.is_some() && !self.saved.auth_required {
-                    bail!("Already signed in");
-                }
-                let pending = self
-                    .pending_login
-                    .take()
-                    .context("Start browser sign-in again")?;
-                self.prepare_api()?;
-                let tokens = pending.complete(&self.api.client(), &callback)?;
-                self.validate_sign_in(&tokens.token)?;
-                self.save_auth(tokens)?;
-                self.resume_after_sign_in();
-            }
+            Request::LoginCancel {} => self.held_sign_in = None,
             Request::Logout {} => {
+                self.held_sign_in = None;
                 self.prepare_api()?;
                 self.disconnect()?;
                 self.disable_mesh()?;
-                if let Some(id) = self.saved.mesh_id.as_deref() {
-                    self.api.unregister(self.token()?, id)?;
+                if let Some(id) = self.saved.mesh_id.clone() {
+                    self.signed_in(|engine, token| engine.api.unregister(token, &id))?;
                 }
                 let network_preferences = self.saved.network_preferences.clone();
                 self.saved = PrivateState {
+                    mesh_relay_only: self.saved.mesh_relay_only,
                     hardware_id: uuid::Uuid::new_v4().to_string(),
                     network_preferences,
                     ..Default::default()
@@ -1765,7 +2155,7 @@ impl Engine {
                         city,
                         server.as_deref(),
                         &catalog,
-                        None,
+                        &[],
                         self.saved.network_preferences.vpn_group,
                     )?;
                     if server.is_some() {
@@ -1788,6 +2178,7 @@ impl Engine {
                 {
                     self.suspend_vpn();
                     self.forget_vpn_server();
+                    self.failed_servers.clear();
                 }
                 self.saved.country = country.map(|c| c.to_uppercase());
                 self.saved.city = city;
@@ -1877,6 +2268,7 @@ impl Engine {
                     self.suspend_vpn();
                     if transport_changed {
                         self.forget_vpn_server();
+                        self.failed_servers.clear();
                     }
                     if dns_changed && self.exit_routes.interface().is_some() {
                         self.clear_exit_runtime()?;
@@ -2053,12 +2445,11 @@ impl Engine {
     }
     pub fn handle(&mut self, request: Request) -> Response {
         // A rejected candidate token must not invalidate the current account.
-        let signing_in = matches!(&request, Request::Login { .. } | Request::LoginBegin {} | Request::LoginComplete { .. });
+        let signing_in = matches!(&request, Request::Login { .. } | Request::LoginResetMeshnet {});
         let permission_write = matches!(
             &request,
             Request::MeshPeerUpdate { .. }
                 | Request::MeshPeerRemove { .. }
-                | Request::MeshInvitation { .. }
         );
         let is_read = matches!(
             request,
@@ -2068,14 +2459,16 @@ impl Engine {
                 | Request::Servers { .. }
                 | Request::Groups {}
                 | Request::MeshDevices {}
-                | Request::MeshInvitations {}
         );
         let auth_was_required = self.saved.auth_required;
         let previous_error = begin_request_error(&mut self.error, is_read);
         match self.execute(request) {
             Ok(response) => response,
             Err(error) => {
-                if permission_write {
+                if error.is::<GrantsUnchanged>() {
+                    // Confirm it with a fresh map, without dropping connections.
+                    self.next_mesh_refresh = Instant::now();
+                } else if permission_write {
                     // A lost HTTP reply can still mean the server applied a
                     // revocation. Never retain old grants until a fresh map.
                     self.suspend_mesh();
@@ -2083,14 +2476,17 @@ impl Engine {
                     self.file_peers.clear();
                 }
                 let message = if signing_in && crate::auth::rejected(&error) {
-                    "Nord did not accept this sign-in. Check the new token and try again. Your saved account has not changed.".into()
+                    "Nord did not accept this sign-in. Try again, or use a new access token. Your saved account has not changed.".into()
                 } else { error.to_string() };
+                // The app displays this text, sign-in errors included: never put
+                // a URL, token or response body in an error.
                 // The failure reaches the caller in this response only. The
                 // status error keeps reporting persistent conditions.
                 if !signing_in { self.require_sign_in_if_rejected(&error); }
                 let superseded = self.saved.auth_required && !auth_was_required;
                 end_failed_request_error(&mut self.error, previous_error, superseded);
-                Response { status: Some(self.status()), ..Response::failure(message) }
+                let code = error.is::<MeshDeviceMissing>().then_some(MeshDeviceMissing::CODE);
+                Response { status: Some(self.status()), code, ..Response::failure(message) }
             }
         }
     }
@@ -2100,24 +2496,59 @@ impl Engine {
             let _ = self.mesh.device.notify_network_change();
         }
     }
+    fn finish_sign_in(&mut self, sign_in: SignIn) -> Result<()> {
+        self.held_sign_in = None;
+        if let Err(error) = self.validate_sign_in(sign_in.token()) {
+            if let (true, Some(mesh_id)) = (error.is::<MeshDeviceMissing>(), &self.saved.mesh_id) {
+                self.held_sign_in = Some(HeldSignIn {
+                    sign_in,
+                    mesh_id: mesh_id.clone(),
+                    held: Instant::now(),
+                });
+            }
+            return Err(error);
+        }
+        let mut updated = self.saved.clone();
+        forget_unconfirmed_device(&mut updated, sign_in.token());
+        sign_in.apply(&mut updated);
+        self.store.save(&updated)?;
+        self.saved = updated;
+        self.resume_after_sign_in();
+        Ok(())
+    }
     fn validate_sign_in(&self, token: &str) -> Result<()> {
         self.api.credentials(token)?;
-        // A replacement must own the already registered machine. Never attach
-        // this Mac's private identity to another Nord account or unregister it.
-        if self.saved.token.as_deref() != Some(token) {
-            if let Some(id) = &self.saved.mesh_id {
-                let map = self.api.meshmap(token, id).map_err(|_| anyhow::anyhow!(
-                    "Could not verify this token belongs to this Mac's Nord account. Use a token from the same account and try again. Your saved sign-in and Meshnet identity have not changed."
-                ))?;
-                Self::validate_login_identity(&self.saved, &map)?;
-            }
+        if let Some(id) = &self.saved.mesh_id {
+            Self::check_saved_device(&self.saved, token, self.api.meshmap(token, id))?;
         }
         Ok(())
+    }
+    /// A new sign-in must own the already registered machine. Never attach this
+    /// Mac's private identity to another Nord account or unregister it. The
+    /// saved token already proved that, so with it only a missing device counts.
+    fn check_saved_device(saved: &PrivateState, token: &str, map: Result<Config>) -> Result<()> {
+        let unchanged = saved.token.as_deref() == Some(token);
+        match map {
+            Ok(map) if !unchanged => Self::validate_login_identity(saved, &map),
+            Err(error) if !unchanged || error.is::<crate::api::NotFound>() => Err(Self::mesh_check_error(error)),
+            _ => Ok(()),
+        }
+    }
+    /// Only a missing device may lead to a new one. An outage or a refusal must
+    /// never offer to replace a device that still exists.
+    fn mesh_check_error(error: anyhow::Error) -> anyhow::Error {
+        if error.is::<crate::api::NotFound>() {
+            return MeshDeviceMissing.into();
+        }
+        anyhow::anyhow!(
+            "Nord accepted your sign-in, but Northstar could not check this Mac's Meshnet device ({}). Try again in a few minutes. Nothing has changed.",
+            if crate::auth::rejected(&error) { "Nord did not accept the request".into() } else { error.to_string() }
+        )
     }
     fn validate_login_identity(saved: &PrivateState, map: &Config) -> Result<()> {
         anyhow::ensure!(saved.mesh_id.as_deref() == Some(map.identifier.as_str())
             && saved.mesh_key.as_ref().is_some_and(|key| key.public() == map.public_key),
-            "This token did not verify this Mac's existing Meshnet identity. Your saved account has not changed.");
+            "Nord returned a different Meshnet device for this Mac, so Northstar did not sign in. Nothing has changed.");
         Ok(())
     }
     fn resume_after_sign_in(&mut self) {
@@ -2126,7 +2557,6 @@ impl Engine {
         self.forget_vpn_server();
         self.meshmap = None;
         self.file_peers.clear();
-        self.pending_login = None;
         let now = Instant::now();
         self.vpn_retry.reset(now);
         self.mesh_retry.reset(now);
@@ -2141,7 +2571,10 @@ impl Engine {
         self.require_sign_in_if_rejected(error);
     }
     fn require_sign_in_if_rejected(&mut self, error: &anyhow::Error) {
-        if !crate::auth::rejected(error) || self.saved.auth_required { return; }
+        if crate::auth::rejected(error) { self.require_sign_in(); }
+    }
+    fn require_sign_in(&mut self) {
+        if self.saved.auth_required { return; }
         // Preserve connection intent, PF policy, settings and device identity.
         // Stop using cached credentials/grants and wait for an explicit sign-in.
         self.saved.auth_required = true;
@@ -2155,13 +2588,9 @@ impl Engine {
         if let Err(e) = saved { self.error = Some(e.to_string()); }
         if let Err(e) = self.sync_firewall() { self.error = Some(e.to_string()); }
     }
-    fn save_auth(&mut self, tokens: crate::oauth::AuthTokens) -> Result<()> {
+    fn save_auth(&mut self, sign_in: SignIn) -> Result<()> {
         let mut updated = self.saved.clone();
-        updated.token = Some(tokens.token);
-        updated.auth_required = false;
-        updated.renew_token = Some(tokens.renew_token);
-        updated.token_expires_at = Some(tokens.expires_at_epoch);
-        updated.renewal_id = None;
+        sign_in.apply(&mut updated);
         self.store.save(&updated)?;
         self.saved = updated;
         Ok(())
@@ -2186,7 +2615,7 @@ impl Engine {
                 .context("Account renewal is not available")?,
             id,
         )?;
-        self.save_auth(tokens)
+        self.save_auth(SignIn::Session(tokens))
     }
     fn file_context(&self) -> Result<FileAuth> {
         let map = self.meshmap.as_ref().context("Meshnet is not ready")?;
@@ -2224,13 +2653,16 @@ impl Engine {
         let mut applying_snapshot = false;
         let result = (|| {
             self.prepare_api()?;
-            let (config, peers) = self.api.mesh_snapshot(
-                self.token()?,
-                self.saved
-                    .mesh_id
-                    .as_deref()
-                    .context("Enable Meshnet first")?,
-            )?;
+            let (config, peers) = self.signed_in(|engine, token| {
+                engine.api.mesh_snapshot(
+                    token,
+                    engine
+                        .saved
+                        .mesh_id
+                        .as_deref()
+                        .context("Enable Meshnet first")?,
+                )
+            })?;
             applying_snapshot = true;
             let exit_key = self
                 .saved
@@ -2342,10 +2774,19 @@ impl Engine {
         self.gateway = None;
         self.notify_mesh_path();
     }
-    fn forget_vpn_server(&mut self) {
-        if let Some(server) = &self.server {
-            self.failed_server = Some(server.station);
+    /// Drop a server that failed, so that the next attempt takes the next best
+    /// one in the chosen place. An exactly chosen server is found again.
+    fn leave_vpn_server(&mut self) {
+        if let Some(server) = self.server.take() {
+            self.suspect_server(server.station);
         }
+    }
+    fn suspect_server(&mut self, station: IpAddr) {
+        self.failed_servers.suspect(station);
+        self.next_probe = Instant::now();
+    }
+    /// Choose the server and fetch the key again, without blaming the server.
+    fn forget_vpn_server(&mut self) {
         self.server = None;
         self.vpn_secret = None;
         self.vpn_failures = 0;
@@ -2435,12 +2876,8 @@ impl Engine {
                 return;
             }
         }
-        if self
-            .pending_login
-            .as_ref()
-            .is_some_and(|pending| pending.expired())
-        {
-            self.pending_login = None;
+        if self.held_sign_in.as_ref().is_some_and(HeldSignIn::expired) {
+            self.held_sign_in = None;
         }
         if self.saved.token.is_none() || self.saved.auth_required {
             return;
@@ -2454,7 +2891,15 @@ impl Engine {
         {
             self.next_account_renewal = Instant::now() + Duration::from_secs(60);
             if let Err(error) = self.renew_account() {
-                self.account_error(&error);
+                if crate::auth::rejected(&error) {
+                    // The current token can still work until it expires.
+                    self.next_account_renewal = Instant::now() + LIVE_RENEWAL_INTERVAL;
+                    if self.check_session(false) == Session::Ended {
+                        self.account_error(&error);
+                    }
+                } else {
+                    self.account_error(&error);
+                }
                 if self.saved.auth_required { return; }
             }
         }
@@ -2477,6 +2922,7 @@ impl Engine {
         let path = PathState::read();
         if path.generation != self.network_generation {
             self.network_generation = path.generation;
+            self.failed_servers.probed(false);
             let _ = self.vpn.device.notify_sleep();
             let _ = self.mesh.device.notify_sleep();
             self.suspend_vpn();
@@ -2491,6 +2937,7 @@ impl Engine {
         }
         if !path.available || path.sleeping {
             self.internet_online = Some(false);
+            self.failed_servers.probed(false);
             self.suspend_vpn();
             self.suspend_mesh();
             return;
@@ -2499,6 +2946,9 @@ impl Engine {
             if let Some(broker)=self.mesh.transport.as_mut(){broker.revoke();}
             let _=self.sync_firewall();
             self.account_error(&error);
+        }
+        if let Err(e) = self.poll_mesh_health() {
+            self.account_error(&e);
         }
         if let Err(e) = self.poll_quantum_routes() {
             self.account_error(&e);
@@ -2520,16 +2970,30 @@ impl Engine {
                     return;
                 }
             }
+            if let Some(gateway) = &self.gateway {
+                let addresses = self.api.addresses();
+                if let Err(e) = self
+                    .vpn
+                    .network
+                    .add_probe_routes(gateway, addresses, &self.store)
+                {
+                    self.error = Some(e.to_string());
+                }
+            }
             // Only an established tunnel is probed, and its failure alone never
             // means lost internet: a probe bound to the physical interface
             // decides that. Unbound probes would follow the split defaults into
             // a tunnel that may still be handshaking.
             let tunnel_ok = probe_tunnel(self.tunnel_established(), self.probe_failures)
                 .then(|| self.api.reachable(None));
+            if tunnel_ok == Some(true) {
+                self.failed_servers.clear();
+            }
             let physical_ok = tunnel_ok == Some(true) || {
                 let interface = probe_interface(self.gateway.as_ref(), Network::gateway);
                 self.api.reachable(interface.as_deref())
             };
+            self.failed_servers.probed(physical_ok);
             let outcome = probe_outcome(tunnel_ok, physical_ok);
             let network_ok = outcome != ProbeOutcome::NetworkDown;
             self.next_probe = Instant::now()
@@ -2569,6 +3033,7 @@ impl Engine {
                 self.tunnel_probe_failures = 0;
                 if self.vpn_interface().is_some() {
                     self.suspend_vpn();
+                    self.leave_vpn_server();
                     self.forget_vpn_server();
                     self.vpn_retry.reset(Instant::now());
                 } else {
@@ -2610,6 +3075,11 @@ impl Engine {
             });
             if vpn_bad || gateway_changed || handshake_stalled {
                 self.suspend_vpn();
+                // No answer to the handshake can be the server's failure. A
+                // changed route or gateway is local, and the server can stay.
+                if handshake_stalled && !vpn_bad && !gateway_changed {
+                    self.leave_vpn_server();
+                }
                 self.vpn_failures += 1;
                 if self.vpn_failures >= 3 {
                     self.forget_vpn_server();
@@ -2631,6 +3101,7 @@ impl Engine {
             && !self.paused()
             && self.vpn.interface.is_none()
             && self.openvpn.is_none()
+            && !self.failed_servers.undecided()
             && self.vpn_retry.due(now)
         {
             let country = self.saved.country.clone();

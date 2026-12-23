@@ -258,12 +258,13 @@ fn validate_exact_server(
     Ok(server)
 }
 
-fn choose_server(servers: Vec<Server>, avoid: Option<IpAddr>) -> Result<Server> {
+/// Nord lists the best server first. Take the best one that has not failed, or
+/// start again from the top once every server in the list has.
+fn choose_server(servers: Vec<Server>, avoid: &[IpAddr]) -> Result<Server> {
     let index = servers
         .iter()
-        .position(|s| Some(s.station) != avoid)
+        .position(|s| !avoid.contains(&s.station))
         .unwrap_or(0);
-    // A single-server country can retry its endpoint after a transient outage.
     servers
         .into_iter()
         .nth(index)
@@ -391,6 +392,9 @@ impl NordApi {
             if status.as_u16() == 401 || status.as_u16() == 403 {
                 bail!("Nord rejected authentication or this operation (HTTP {}). Check your account token and subscription", status.as_u16());
             }
+            if status.as_u16() == 404 {
+                return Err(NotFound.into());
+            }
             bail!("Nord API returned HTTP {}", status.as_u16());
         }
         use std::io::Read;
@@ -511,7 +515,7 @@ impl NordApi {
         city: Option<u64>,
         hostname: Option<&str>,
         countries: &[Country],
-        avoid: Option<IpAddr>,
+        avoid: &[IpAddr],
     ) -> Result<Server> {
         self.select_server_in_group(code, city, hostname, countries, avoid, VpnGroup::Standard)
     }
@@ -521,7 +525,7 @@ impl NordApi {
         city: Option<u64>,
         hostname: Option<&str>,
         countries: &[Country],
-        avoid: Option<IpAddr>,
+        avoid: &[IpAddr],
         group: VpnGroup,
     ) -> Result<Server> {
         if let Some(hostname) = hostname {
@@ -602,10 +606,8 @@ impl NordApi {
         Ok((config, peers))
     }
     pub fn unregister(&self, token: &str, id: &str) -> Result<()> {
-        let response = self
-            .client
-            .delete(format!("{API}/meshnet/machines/{id}"))
-            .basic_auth("token", Some(token))
+        let request = self.client.delete(format!("{API}/meshnet/machines/{id}"));
+        let response = crate::mesh::authorize_change(request, token)
             .send()
             .map_err(|_| anyhow::anyhow!("Cannot reach Nord's API to unregister this device"))?;
         if response.status().as_u16() == 401 {
@@ -620,6 +622,17 @@ impl NordApi {
         Ok(())
     }
 }
+
+/// Nord has no such resource. For a Meshnet machine's map, the machine was
+/// removed from the account or never belonged to it.
+#[derive(Debug)]
+pub struct NotFound;
+impl std::fmt::Display for NotFound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Nord API returned HTTP 404")
+    }
+}
+impl std::error::Error for NotFound {}
 
 fn recommendation_query(
     technology: &str,

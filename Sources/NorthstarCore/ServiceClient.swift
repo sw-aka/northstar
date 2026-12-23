@@ -77,7 +77,7 @@ public struct ServiceClient: Sendable {
         let response: ServiceResponse
         do { response = try decoder.decode(ServiceResponse.self, from: data) }
         catch { throw ClientError("service_response", "Northstar returned an incompatible response. Update the app and service together.") }
-        guard response.ok else { throw ClientError("operation_failed", response.error ?? "The service rejected this operation.") }
+        guard response.ok else { throw ClientError(response.code ?? "operation_failed", response.error ?? "The service rejected this operation.") }
         return response
     }
     public func status() throws -> ServiceStatus {

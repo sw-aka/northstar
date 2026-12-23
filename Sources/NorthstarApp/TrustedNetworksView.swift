@@ -37,7 +37,7 @@ struct TrustedNetworksView: View {
         } header: { Text("Trusted Networks") } footer: {
             Text("Skip automatic VPN connections on these networks. Manual connections and Meshnet still work. Router recognition can be imitated, so only trust networks where you accept direct internet access. Keep blocked remains active.")
         }
-        .disabled(model.busy || !model.serviceAvailable || model.status?.loggedIn != true)
+        .disabled(model.showsBusy || !model.serviceAvailable || model.status?.loggedIn != true)
         .confirmationDialog("Skip automatic VPN connections on this network?", isPresented: $confirmingTrust) {
             Button("Trust this network") {
                 guard let network = pendingNetwork,

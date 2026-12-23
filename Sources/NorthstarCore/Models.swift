@@ -34,6 +34,7 @@ public struct ServiceStatus: Codable, Sendable, Equatable {
     public var pausedUntil: UInt64?
     public var firewall: FirewallStatus?
     public var networkPreferences: NetworkPreferences?
+    public var meshDirect: Bool?
     public var statistics: TrafficStatistics?
     public var vpnProtocol: String?
     public var vpnGroup:String?
@@ -151,8 +152,24 @@ public struct MeshPeer: Codable, Sendable, Identifiable, Equatable {
     public var addresses: [String]
     public var state: String
     public var connectionType: String?
+    /// Whether the device answers pings. Older services do not report it.
+    public var contact: String? = nil
+    /// Seconds until the service contacts the device again.
+    public var retryIn: UInt64? = nil
+    /// Traffic gets through, as far as the service can tell.
+    public var reachable: Bool {
+        state == "connected" && [nil, "answering", "unverified"].contains(contact)
+    }
     public var connectionLabel: String {
-        guard state == "connected" else { return state.capitalized }
+        if let retryIn { return "Reconnecting in \(retryIn) s" }
+        // The service keeps trying to reach every device, so a device that is off or
+        // asleep stays in the state "connecting" for as long as Meshnet is on.
+        guard state == "connected" else { return "Not connected" }
+        switch contact {
+        case "checking": return "Checking connection"
+        case "no_answer": return "Not responding"
+        default: break
+        }
         switch connectionType {
         case "direct": return "Connected · Direct"
         case "relay": return "Connected · Relay"
@@ -161,15 +178,20 @@ public struct MeshPeer: Codable, Sendable, Identifiable, Equatable {
     }
     public var id: String { name + addresses.joined() }
 }
+extension Array where Element == MeshPeer {
+    /// Connected devices, then the rest, each in the order the service sent (by name).
+    public var connectedFirst: [MeshPeer] { filter(\.reachable) + filter { !$0.reachable } }
+}
 public struct ServerCountry: Codable, Sendable, Identifiable, Equatable {
     public var id: UInt64
     public var name: String
     public var code: String
+    public var cities: [ServerCity]?
     public var flag: String {
         String(String.UnicodeScalarView(code.uppercased().unicodeScalars.compactMap { UnicodeScalar(127397 + $0.value) }))
     }
 }
-public struct ServiceRequest: Encodable, Sendable {
+public struct ServiceRequest: Encodable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case op, country, enabled, token
         case autoConnectVpn = "auto_connect_vpn"
@@ -181,15 +203,16 @@ public struct ServiceRequest: Encodable, Sendable {
         case dnsServers = "dns_servers"
         case city, server, seconds, quick
         case peerId = "peer_id"
-        case invitationId = "invitation_id"
-        case changes, nickname, email, permissions, action, callback, id, label, trusted
+        case changes, nickname, id, label, trusted, unblock
         case vpnProtocol = "vpn_protocol"
         case postQuantum = "post_quantum"
         case vpnGroup = "vpn_group"
     }
     // Read-only status must never activate networking after an explicit Quit.
+    // Nor may a plain stop: starting the service blocks the internet again after
+    // a quit that unblocked it.
     public var startsService: Bool {
-        ["start", "stop", "connect", "resume", "login", "login_begin", "login_complete", "logout"].contains(op) || (op == "meshnet" && enabled == true) || (op == "network_preferences" && killSwitch == "off")
+        ["start", "connect", "resume", "login", "login_reset_meshnet", "logout"].contains(op) || (op == "meshnet" && enabled == true) || (op == "network_preferences" && killSwitch == "off") || (op == "stop" && unblock == true)
     }
     public let op: String
     public var country: String?
@@ -207,42 +230,40 @@ public struct ServiceRequest: Encodable, Sendable {
     public var seconds: UInt64?
     public var quick: Bool?
     public var peerId: String?
-    public var invitationId: String?
     public var changes: MeshPeerChanges?
     public var nickname: String?
-    public var email: String?
-    public var permissions: MeshInvitationPermissions?
-    public var action: String?
     public var vpnProtocol: String?
     public var postQuantum: Bool?
-    public var callback: String?
     public var id: String?
     public var label: String?
     public var trusted: Bool?
     public var vpnGroup: String?
-    public init(_ op: String, country: String? = nil, enabled: Bool? = nil, token: String? = nil, autoConnectVpn: Bool? = nil, autoConnectMeshnet: Bool? = nil, autoConnectLocation: AutoConnectLocation? = nil, quickConnectLocation: AutoConnectLocation? = nil, killSwitch: String? = nil, allowLan: Bool? = nil, dnsServers: [String]? = nil, city: UInt64? = nil, server: String? = nil, seconds: UInt64? = nil, quick: Bool? = nil, peerId: String? = nil, invitationId: String? = nil, changes: MeshPeerChanges? = nil, nickname: String? = nil, email: String? = nil, permissions: MeshInvitationPermissions? = nil, action: String? = nil, vpnProtocol: String? = nil, postQuantum: Bool? = nil, callback: String? = nil, id: String? = nil, label: String? = nil, trusted: Bool? = nil, vpnGroup:String?=nil) {
+    public var unblock: Bool?
+    public init(_ op: String, country: String? = nil, enabled: Bool? = nil, token: String? = nil, autoConnectVpn: Bool? = nil, autoConnectMeshnet: Bool? = nil, autoConnectLocation: AutoConnectLocation? = nil, quickConnectLocation: AutoConnectLocation? = nil, killSwitch: String? = nil, allowLan: Bool? = nil, dnsServers: [String]? = nil, city: UInt64? = nil, server: String? = nil, seconds: UInt64? = nil, quick: Bool? = nil, peerId: String? = nil, changes: MeshPeerChanges? = nil, nickname: String? = nil, vpnProtocol: String? = nil, postQuantum: Bool? = nil, id: String? = nil, label: String? = nil, trusted: Bool? = nil, vpnGroup:String?=nil, unblock: Bool? = nil) {
         self.op = op; self.country = country; self.enabled = enabled; self.token = token
         self.autoConnectVpn = autoConnectVpn; self.autoConnectMeshnet = autoConnectMeshnet
         self.autoConnectLocation = autoConnectLocation
         self.quickConnectLocation = quickConnectLocation; self.killSwitch = killSwitch; self.allowLan = allowLan; self.dnsServers = dnsServers
         self.city = city; self.server = server; self.seconds = seconds; self.quick = quick
-        self.peerId = peerId; self.invitationId = invitationId; self.changes = changes; self.nickname = nickname; self.email = email; self.permissions = permissions; self.action = action
-        self.vpnProtocol = vpnProtocol; self.postQuantum = postQuantum; self.callback = callback
+        self.peerId = peerId; self.changes = changes; self.nickname = nickname
+        self.vpnProtocol = vpnProtocol; self.postQuantum = postQuantum
         self.id = id; self.label = label; self.trusted = trusted
-        self.vpnGroup=vpnGroup
+        self.vpnGroup=vpnGroup; self.unblock = unblock
     }
 }
 public struct ServiceResponse: Codable, Sendable {
+    /// Nord accepted a sign-in, but the Meshnet device Northstar used on this Mac is not in that account. The
+    /// service holds the sign-in for `login_reset_meshnet` or `login_cancel`.
+    public static let meshDeviceMissing = "mesh_device_missing"
     public let ok: Bool
     public let status: ServiceStatus?
     public let countries: [ServerCountry]?
     public let cities: [ServerCity]?
     public let servers: [VPNServer]?
     public let mesh: MeshOverview?
-    public let invitations: MeshInvitations?
-    public let loginUrl: String?
     public let groups:[VPNGroup]?
     public let error: String?
+    public let code: String?
 }
 public struct VPNGroup:Codable,Sendable,Equatable,Identifiable {
     public var group:String
@@ -273,14 +294,7 @@ public struct MeshDevice: Codable, Sendable, Equatable, Identifiable {
     public var name: String { nickname.isEmpty ? hostname : nickname }
 }
 public struct MeshOverview: Codable, Sendable, Equatable { public var device: MeshDevice; public var peers: [MeshDevice] }
-public struct MeshInvitations: Codable, Sendable, Equatable { public var sent: [MeshInvitation]; public var received: [MeshInvitation] }
-public struct MeshInvitation: Codable, Sendable, Equatable, Identifiable {
-    public var identifier: String; public var email: String; public var os: String; public var expiresAt: String?
-    public var allowIncomingConnections: Bool; public var allowPeerTrafficRouting: Bool
-    public var allowPeerLocalNetworkAccess: Bool; public var allowPeerSendFiles: Bool?
-    public var id: String { identifier }
-}
-public struct MeshPeerChanges: Encodable, Sendable {
+public struct MeshPeerChanges: Encodable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case nickname
         case allowIncomingConnections = "allow_incoming_connections"
@@ -298,22 +312,6 @@ public struct MeshPeerChanges: Encodable, Sendable {
     public init(nickname: String? = nil, allowIncomingConnections: Bool? = nil, allowPeerTrafficRouting: Bool? = nil, allowPeerLocalNetworkAccess: Bool? = nil, allowPeerSendFiles: Bool? = nil, alwaysAcceptFiles: Bool? = nil) {
         self.nickname = nickname; self.allowIncomingConnections = allowIncomingConnections; self.allowPeerTrafficRouting = allowPeerTrafficRouting
         self.allowPeerLocalNetworkAccess = allowPeerLocalNetworkAccess; self.allowPeerSendFiles = allowPeerSendFiles; self.alwaysAcceptFiles = alwaysAcceptFiles
-    }
-}
-public struct MeshInvitationPermissions: Encodable, Sendable {
-    enum CodingKeys: String, CodingKey {
-        case allowIncomingConnections = "allow_incoming_connections"
-        case allowPeerTrafficRouting = "allow_peer_traffic_routing"
-        case allowPeerLocalNetworkAccess = "allow_peer_local_network_access"
-        case allowPeerSendFiles = "allow_peer_send_files"
-    }
-    public var allowIncomingConnections: Bool
-    public var allowPeerTrafficRouting: Bool
-    public var allowPeerLocalNetworkAccess: Bool
-    public var allowPeerSendFiles: Bool
-    public init(allowIncomingConnections: Bool = false, allowPeerTrafficRouting: Bool = false, allowPeerLocalNetworkAccess: Bool = false, allowPeerSendFiles: Bool = false) {
-        self.allowIncomingConnections = allowIncomingConnections; self.allowPeerTrafficRouting = allowPeerTrafficRouting
-        self.allowPeerLocalNetworkAccess = allowPeerLocalNetworkAccess; self.allowPeerSendFiles = allowPeerSendFiles
     }
 }
 

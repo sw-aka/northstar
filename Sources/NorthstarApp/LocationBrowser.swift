@@ -57,11 +57,11 @@ struct LocationBrowser: View {
                                     VStack(alignment: .leading, spacing: 4) {
                                         Text(server.hostname).font(.body.monospaced())
                                         if let city = server.cityName {
-                                            Text(city).font(.subheadline).foregroundStyle(.secondary)
+                                            Text(city).font(.subheadline).foregroundStyle(StudioTheme.secondary)
                                         }
                                     }
                                     Spacer()
-                                    Text("\(server.load)% load").font(.subheadline).foregroundStyle(.secondary)
+                                    Text("\(server.load)% load").font(.subheadline).foregroundStyle(StudioTheme.secondary)
                                     Button("Connect") {
                                         model.perform(ServiceRequest("connect", country: country.code, server: server.hostname)); dismiss()
                                     }.buttonStyle(.bordered).disabled(!canConnect)
@@ -99,7 +99,7 @@ struct LocationBrowser: View {
             .onChange(of: selectedCity) { _, _ in Task { await load() } }
     }
     private var canConnect: Bool {
-        !model.busy && !model.stopping && model.serviceAvailable && model.status?.loggedIn == true
+        !model.showsBusy && !model.stopping && model.serviceAvailable && model.status?.loggedIn == true
     }
     @MainActor private func load() async {
         guard !loading && !model.stopping && !Task.isCancelled else { return }

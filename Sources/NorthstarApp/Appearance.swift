@@ -8,6 +8,9 @@ let muted = Color.secondary
 let pale = Color(nsColor: .windowBackgroundColor)
 let surface = Color(nsColor: .controlBackgroundColor)
 
+/// Readable width of the rows on pages made of a form.
+let formContentWidth: CGFloat = 704
+
 // Let AppKit/SwiftUI draw controls, including accessibility adaptations.
 // Glass belongs on actions and navigation, rather than on content rows.
 extension View {
@@ -32,7 +35,13 @@ extension View {
         else { self.buttonStyle(.bordered).tint(nil) }
     }
 
-    func settingsForm(contentWidth: CGFloat = 700) -> some View {
+    /// Lines a page header up with the rows of a `settingsForm` below it.
+    func formPageHeader(contentWidth: CGFloat = formContentWidth) -> some View {
+        frame(maxWidth: contentWidth).padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 8)
+            .frame(maxWidth: .infinity)
+    }
+
+    func settingsForm(contentWidth: CGFloat = formContentWidth) -> some View {
         modifier(SettingsFormLayout(contentWidth: contentWidth))
     }
 }
@@ -57,6 +66,19 @@ func copyToClipboard(_ value: String) {
     guard !value.isEmpty else { return }
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(value, forType: .string)
+}
+
+func meshSystemName(_ os: String) -> String {
+    switch os.lowercased() {
+    case "macos", "darwin": "macOS"
+    case "ios": "iOS"
+    case "ipados": "iPadOS"
+    case "tvos": "tvOS"
+    case "linux": "Linux"
+    case "windows": "Windows"
+    case "android": "Android"
+    default: os
+    }
 }
 
 func meshDeviceSymbol(os: String?) -> String {

@@ -170,6 +170,7 @@ private struct NativeChoicePopUp<Selection: Hashable>: NSViewRepresentable {
     }
     func updateNSView(_ button: NSPopUpButton, context: Context) {
         context.coordinator.parent = self
+        context.coordinator.chosen = nil
         button.isEnabled = enabled
         button.setAccessibilityLabel(title)
         button.toolTip = options.first { $0.value == selection }?.title ?? value
@@ -178,6 +179,10 @@ private struct NativeChoicePopUp<Selection: Hashable>: NSViewRepresentable {
     @MainActor final class Coordinator: NSObject, NSMenuDelegate {
         var parent: NativeChoicePopUp
         weak var button: NSPopUpButton?
+        /// Stays on screen until the next update confirms or reverts it.
+        /// Going back to the old value first would flash.
+        var chosen: Selection?
+        var selection: Selection { chosen ?? parent.selection }
         var renderedOptions: [MenuChoice<Selection>]?
         var renderedSeparator: Int?
         var tracking = false
@@ -210,15 +215,16 @@ private struct NativeChoicePopUp<Selection: Hashable>: NSViewRepresentable {
         }
         func reconcile(_ button: NSPopUpButton) {
             if let index = button.itemArray.firstIndex(where: {
-                ($0.representedObject as? ChoiceValue<Selection>)?.value == parent.selection
+                ($0.representedObject as? ChoiceValue<Selection>)?.value == selection
             }), button.indexOfSelectedItem != index { button.selectItem(at: index) }
         }
         @objc func choose(_ sender: NSPopUpButton) {
-            defer { reconcile(sender) }
             guard sender.isEnabled,
                   let choice = sender.selectedItem?.representedObject as? ChoiceValue<Selection>,
-                  let current = parent.options.first(where: { $0.value == choice.value }), current.enabled else { return }
-            if parent.selection != choice.value { parent.selection = choice.value }
+                  let current = parent.options.first(where: { $0.value == choice.value }), current.enabled,
+                  selection != choice.value else { return reconcile(sender) }
+            chosen = choice.value
+            parent.selection = choice.value
         }
         func menuWillOpen(_ menu: NSMenu) { tracking = true }
         func menuDidClose(_ menu: NSMenu) {

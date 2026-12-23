@@ -8,12 +8,26 @@ final class AppModel: ObservableObject {
     @Published var status: ServiceStatus?
     @Published var countries: [ServerCountry] = []
     @Published var serviceAvailable = false
+    /// The service has not answered since this app opened. Nothing is known yet,
+    /// so views must not show a missing setup, sign-in or connection.
+    @Published private(set) var starting = true
+    /// The service restores its connections first and may answer late meanwhile.
+    private let connectionsRestoredBy = Date().addingTimeInterval(30)
     @Published private(set) var statusPending = false
     @Published private(set) var statusUpdating = false
-    var updatingStatus: Bool { busy || statusUpdating }
-    @Published var busy = false {
+    var updatingStatus: Bool { showsBusy || statusUpdating }
+    /// Whether views show the running request. A setting is usually saved within
+    /// a moment, and showing that would only make the window flash.
+    @Published private(set) var showsBusy = false
+    private var showBusyLater: Task<Void, Never>?
+    private var savingSetting = false
+    /// Changes made before a quick request finished, which run after it.
+    private var queued: [ServiceRequest] = []
+    /// A request is running. Not published: views use `showsBusy`.
+    var busy = false {
         didSet {
-            if busy && !oldValue { invalidateStatus() }
+            if busy && !oldValue { showBusy() }
+            if !busy { showBusyLater?.cancel(); if showsBusy { showsBusy = false } }
             if !busy && oldValue && !stopping {
                 Task {
                     // An earlier read must finish before requesting the post-operation report.
@@ -29,6 +43,8 @@ final class AppModel: ObservableObject {
     }
     @Published var error: String?
     @Published var page: AppPage = .vpn { didSet { transfers.pageVisible = windowVisible && page == .files } }
+    @Published var settingsCategory = SettingsCategory.general
+    func openSettings(_ category: SettingsCategory) { settingsCategory = category; page = .settings }
     @Published var sidebarVisibility = NavigationSplitViewVisibility.all
     @Published var startAtLogin = false
     @Published var loginApprovalNeeded = false
@@ -37,43 +53,16 @@ final class AppModel: ObservableObject {
     @Published var notificationPermissionPending = false
     private let notifications = ConnectionNotifications()
     let transfers = TransfersModel()
-    @Published private(set) var browserSigningIn = false
-    private let browserLogin = BrowserLogin()
-    private var browserLoginCanceled = false
-    func beginBrowserSignIn() {
-        guard !busy && !stopping && serviceAvailable && status?.loggedIn != true else { return }
-        guard !statusPending else { error = "Wait for the background service before signing in."; return }
-        guard status?.firewall?.active != true else { error = "Turn off the kill switch before opening browser sign-in."; return }
-        busy = true; browserSigningIn = true; browserLoginCanceled = false; error = nil
-        Task {
-            defer { busy = false; browserSigningIn = false }
-            do {
-                let client = client
-                let result = try await Task.detached { try client.send(ServiceRequest("login_begin")) }.value
-                guard !browserLoginCanceled && !stopping else { return }
-                guard let value = result.loginUrl, let url = URL(string: value), Self.isNordSignInURL(url) else {
-                    throw ClientError("login_failed", "Browser sign-in is unavailable.")
-                }
-                let callback = try await browserLogin.authenticate(url)
-                guard !browserLoginCanceled && !stopping else { return }
-                // The callback stays in memory and travels only over the authenticated local socket.
-                let response = try await Task.detached { try client.send(ServiceRequest("login_complete", callback: callback.absoluteString)) }.value
-                if let status = response.status { receive(status) }
-            } catch let failure as ClientError where failure.code == "login_canceled" {
-                // Canceling sign-in leaves the existing account state alone.
-            } catch {
-                // Authentication errors may contain a private URL. Never display or log them.
-                self.error = "Could not complete browser sign-in. Please retry or use an access token."
-            }
-        }
+    /// The service holds an accepted sign-in until the user allows a new Meshnet device.
+    @Published var confirmingMeshSetup = false
+    func setUpMeshAgain() { perform(ServiceRequest("login_reset_meshnet")) }
+    func cancelMeshSetup() { perform(ServiceRequest("login_cancel")) }
+    private func offersMeshSetup(_ error: Error) -> Bool {
+        guard (error as? ClientError)?.code == ServiceResponse.meshDeviceMissing else { return false }
+        page = .account
+        confirmingMeshSetup = true
+        return true
     }
-    private static func isNordSignInURL(_ url: URL) -> Bool {
-        guard url.scheme == "https", url.user == nil, url.password == nil, url.fragment == nil,
-              url.port == nil || url.port == 443, let host = url.host else { return false }
-        guard host == "api.nordvpn.com", url.path == "/v1/users/oauth/login-redirect", let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return false }
-        return query.count == 1 && query[0].name == "attempt" && query[0].value?.isEmpty == false
-    }
-    func cancelBrowserSignIn() { browserLoginCanceled = true; browserLogin.cancel() }
     func setNotificationsEnabled(_ enabled: Bool) {
         guard !notificationPermissionPending else { return }
         if !enabled {
@@ -129,7 +118,11 @@ final class AppModel: ObservableObject {
     var confirmedVPNConnected: Bool { serviceAvailable && !statusPending && status?.vpnConnected == true }
     var confirmedMeshRouting: Bool { serviceAvailable && !statusPending && status?.meshRouting?.state == "connected" }
     var confirmedMeshEnabled: Bool { serviceAvailable && !statusPending && status?.meshEnabled == true }
-    var vpnDisplayLabel: String { statusPending ? "Status unavailable" : status?.vpnLabel ?? "Service unavailable" }
+    /// The kill switch blocks the internet and no connection carries traffic.
+    var internetBlocked: Bool {
+        serviceAvailable && !statusPending && status?.firewall?.active == true && !confirmedVPNConnected && !confirmedMeshRouting
+    }
+    var vpnDisplayLabel: String { starting ? "Starting…" : statusPending ? "Status unavailable" : status?.vpnLabel ?? "Service unavailable" }
     var meshRouteRequested: Bool { status?.meshRouting?.exitPeer != nil }
     var meshRouteDisplayLabel: String {
         guard !statusPending else { return "Meshnet routing status unavailable" }
@@ -143,7 +136,7 @@ final class AppModel: ObservableObject {
         }
     }
     var connectionDisplayLabel: String { meshRouteRequested ? meshRouteDisplayLabel : vpnDisplayLabel }
-    var meshDisplayLabel: String { statusPending ? "Meshnet status unavailable" : status?.meshLabel ?? "Meshnet is off" }
+    var meshDisplayLabel: String { starting ? "Meshnet is starting…" : statusPending ? "Meshnet status unavailable" : status?.meshLabel ?? "Meshnet is off" }
     var protocolLabel: String {
         switch status?.vpnProtocol {
         case "nordlynx": "NordLynx"
@@ -164,10 +157,12 @@ final class AppModel: ObservableObject {
         }
         if let paused = status?.pausedUntil, status?.vpn == "paused" {
             let date = Date(timeIntervalSince1970: TimeInterval(paused))
-            return "Resumes at \(date.formatted(date: .omitted, time: .shortened))"
+            let resumes = "Resumes at \(date.formatted(date: .omitted, time: .shortened))"
+            return internetBlocked ? "\(resumes). The kill switch blocks the internet until then." : resumes
         }
         if status?.vpnConnected == true { return [status?.city, status?.country].compactMap { $0 }.joined(separator: ", ") }
         if status?.network == "offline" { return "Reconnects when internet access returns." }
+        if internetBlocked && !vpnActive { return "The kill switch is set to Keep blocked. Connect to get online, or change the kill switch." }
         if status?.vpn == "trusted_network" { return "Automatic VPN connections are paused on this trusted network. You can connect manually." }
         if vpnActive { return "Establishing an encrypted connection…" }
         return "Internet traffic is not using the VPN."
@@ -177,6 +172,16 @@ final class AppModel: ObservableObject {
         if authenticationRequired && !statusPending { return .seconds(10) }
         if statusPending || ["connecting", "reconnecting", "waiting_for_network"].contains(status?.vpn ?? "") || ["reconnecting", "waiting_for_network"].contains(status?.meshnet ?? "") || (meshRouteRequested && !confirmedMeshRouting) { return .seconds(3) }
         return .seconds(10)
+    }
+    private func showBusy() {
+        guard savingSetting else { showsBusy = true; invalidateStatus(); return }
+        // Reads that started earlier may miss the change.
+        statusGeneration += 1
+        showBusyLater = Task {
+            try? await Task.sleep(for: .milliseconds(800))
+            guard !Task.isCancelled && busy else { return }
+            showsBusy = true; invalidateStatus()
+        }
     }
     private func invalidateStatus(updating: Bool = true) {
         statusGeneration += 1
@@ -191,6 +196,7 @@ final class AppModel: ObservableObject {
             error = nil
         }
         if becameAvailable { serviceAvailable = true }
+        if starting { starting = false }
         if statusPending { statusPending = false }
         if statusUpdating { statusUpdating = false }
         if result.error != dismissedServiceError { dismissedServiceError = nil }
@@ -226,15 +232,24 @@ final class AppModel: ObservableObject {
             if let status = result.status { receive(status) }
         } catch {
             serviceAvailable = false
+            starting = false; onStatusChange?()
             page = .account
-            self.error = "Start or update the background service using Install background service below."
+            // Without a service the Account page shows the setup steps. That is
+            // the normal first start, so it is not reported as an error.
+            if (error as? ClientError)?.code != "service_unavailable" {
+                self.error = "Could not start the background service. \(error.localizedDescription)"
+            }
         }
     }
-    func stopService() async throws {
+    /// What Quit ends, including a connection that is paused or being restored.
+    var quitStopsVPN: Bool { serviceAvailable && ["connected", "connecting", "reconnecting", "waiting_for_network", "paused"].contains(status?.vpn ?? "") }
+    var quitStopsMeshnet: Bool { serviceAvailable && ["connected", "reconnecting", "waiting_for_network"].contains(status?.meshnet ?? "") }
+    var staysBlockedAfterQuit: Bool { serviceAvailable && status?.networkPreferences?.killSwitch == "strict" }
+    func stopService(unblock: Bool = false) async throws {
         stopping = true
+        queued = []
         await loginStartup.prepareToQuit()
         invalidateStatus(updating: false)
-        cancelBrowserSignIn()
         try await transfers.shutdown()
         let deadline = Date().addingTimeInterval(50)
         while reading || busy || loadingCountries {
@@ -242,8 +257,8 @@ final class AppModel: ObservableObject {
             try await Task.sleep(for: .milliseconds(100))
         }
         let client = client
-        do { _ = try await Task.detached { try client.send(ServiceRequest("stop")) }.value }
-        catch let failure as ClientError where failure.code == "service_unavailable" && !ServiceClient.isServiceRunning { return }
+        do { _ = try await Task.detached { try client.send(ServiceRequest("stop", unblock: unblock ? true : nil)) }.value }
+        catch let failure as ClientError where !unblock && failure.code == "service_unavailable" && !ServiceClient.isServiceRunning { return }
         let stoppedDeadline = Date().addingTimeInterval(5)
         while ServiceClient.isServiceRunning {
             guard Date() < stoppedDeadline else { throw ClientError("stop_failed", "The networking service has not stopped. Please retry Quit.") }
@@ -264,12 +279,14 @@ final class AppModel: ObservableObject {
         } catch {
             guard epoch == statusGeneration && !busy && !stopping else { return }
             if let failure = error as? ClientError, failure.code == "service_read", ServiceClient.isServiceRunning {
+                if Date() < connectionsRestoredBy && status != nil && !statusPending && !confirmedVPNConnected && !confirmedMeshRouting && !confirmedMeshEnabled { return }
                 // Keep settings available for recovery, but never present stale protection as current.
                 statusUpdating = false
                 if !statusPending { statusPending = true; onStatusChange?() }
                 transfers.updateMeshAvailability(false)
                 return
             }
+            if starting { starting = false; onStatusChange?() }
             if statusPending { statusPending = false }
             if statusUpdating { statusUpdating = false }
             if serviceAvailable || status != nil {
@@ -294,27 +311,64 @@ final class AppModel: ObservableObject {
             self.error = countryLoadError
         }
     }
+    /// Requests that save a setting. Others change a connection or the account,
+    /// and are shown at once.
+    private static let settingRequests: Set = ["preferences", "network_preferences", "trust_network", "clear_recents", "mesh_direct", "mesh_host"]
     func perform(_ request: ServiceRequest) {
-        guard !busy && !stopping else { return }
+        guard !stopping else { return }
+        if busy {
+            // The controls still look available until the request is shown.
+            if !showsBusy && queued.last != request { queued.append(request) }
+            return
+        }
         if !serviceAvailable { page = .account; return }
-        if status?.loggedIn != true && !["login", "network_preferences"].contains(request.op) { page = .account; return }
-        busy = true; error = nil
+        if status?.loggedIn != true && !["login", "login_reset_meshnet", "login_cancel", "network_preferences"].contains(request.op) { page = .account; return }
+        savingSetting = Self.settingRequests.contains(request.op)
+        busy = true
+        savingSetting = false
+        if error != nil { error = nil }
         Task {
-            defer { busy = false }
+            defer {
+                busy = false
+                if !stopping && !queued.isEmpty { perform(queued.removeFirst()) }
+            }
             do {
                 let client = client
                 let response = try await Task.detached { try client.send(request) }.value
                 if let result = response.status { receive(result) }
+                // Controls show the reported value even when nothing changed.
+                objectWillChange.send()
+            } catch where offersMeshSetup(error) {
+                // The Account page asks what to do.
             } catch {
+                // Saving the next setting would hide this error.
+                queued.removeAll { Self.settingRequests.contains($0.op) }
                 let message = error.localizedDescription
                 // A rejected replacement token still needs explicit feedback,
                 // even when the previous sign-in already requires recovery.
                 self.error = request.op == "login" && message == ServiceStatus.signInAgainMessage
                     ? "Could not sign in with this access token. Enter a new token and try again." : message
+                // The window shows the error. Without it, only the menu bar menu does.
+                if notificationsEnabled && !windowVisible, let shown = self.error { notifications.problem(shown) }
             }
         }
     }
-    func connect(_ code: String? = nil) { perform(ServiceRequest("connect", country: code, quick: code == nil ? true : nil)) }
+    func connect(_ code: String? = nil, city: UInt64? = nil) {
+        perform(ServiceRequest("connect", country: code, city: city, quick: code == nil ? true : nil))
+    }
+    /// Asks for attention when a device wants to send files and nobody is looking at them.
+    func notifyWaitingFiles() {
+        guard notificationsEnabled && !(windowVisible && page == .files && NSApp.isActive) else { return }
+        notifications.filesWaiting { [weak self] in self?.page = .files; self?.onShowWindow?() }
+    }
+    var onShowWindow: (() -> Void)?
+    var connectionActionTitle: String {
+        meshRouteRequested ? "Stop Routing" : status?.vpn == "paused" ? "Resume VPN" : vpnActive ? "Disconnect" : "Quick Connect"
+    }
+    /// The main connection button and its menu command.
+    func toggleConnection() {
+        if meshRouteRequested { perform(ServiceRequest("mesh_route")) } else { toggleVPN() }
+    }
     func toggleVPN() {
         if status?.vpn == "paused" { perform(ServiceRequest("resume")) }
         else if vpnActive { perform(ServiceRequest("disconnect")) }
@@ -348,8 +402,5 @@ final class AppModel: ObservableObject {
 
 enum AppPage: String, CaseIterable {
     case vpn = "Overview", locations = "Locations", meshnet = "Devices", files = "Files", account = "Account", settings = "Settings"
-    var shortcut: KeyEquivalent {
-        switch self { case .vpn: "1"; case .locations: "2"; case .meshnet: "3"; case .files: "4"; case .settings: ","; case .account: "5" }
-    }
     var symbol: String { switch self { case .vpn: "house"; case .locations: "globe.europe.africa"; case .meshnet: "point.3.connected.trianglepath.dotted"; case .files: "folder"; case .account: "person.crop.circle"; case .settings: "gearshape" } }
 }

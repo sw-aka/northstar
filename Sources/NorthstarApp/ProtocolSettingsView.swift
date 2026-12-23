@@ -32,7 +32,7 @@ struct ProtocolSettingsView: View {
                         ]).accessibilityIdentifier("vpn-server-type")
                     }
                 } else {
-                    Text("Update the background service to select a server type.").font(.callout).foregroundStyle(.secondary)
+                    Text("Update the background service to select a server type.").font(.callout).foregroundStyle(StudioTheme.secondary)
                 }
                 Toggle(isOn: Binding(get: { preferences.postQuantum == true }, set: {
                     model.perform(ServiceRequest("network_preferences", postQuantum: $0))
@@ -42,15 +42,15 @@ struct ProtocolSettingsView: View {
                     .accessibilityLabel("Post-quantum VPN").accessibilityHint("Available with NordLynx.")
                     .accessibilityIdentifier("post-quantum-vpn")
                 if model.confirmedVPNConnected && model.status?.postQuantumActive == true {
-                    Label("Post-quantum protection active", systemImage: "checkmark.shield.fill").font(.callout).foregroundStyle(Color.green)
+                    Label("Post-quantum protection active", systemImage: "checkmark.shield.fill").font(.callout).foregroundStyle(StudioTheme.success)
                 } else if preferences.postQuantum == true {
-                    Label("Post-quantum protection not yet confirmed", systemImage: "clock").font(.callout).foregroundStyle(.secondary)
+                    Label("Post-quantum protection not yet confirmed", systemImage: "clock").font(.callout).foregroundStyle(StudioTheme.secondary)
                 }
-            } else { Text("Update the background service to select a protocol.").font(.callout).foregroundStyle(.secondary) }
+            } else { Text("Update the background service to select a protocol.").font(.callout).foregroundStyle(StudioTheme.secondary) }
         } header: { Text("VPN Protocol") } footer: {
             Text("Changes reconnect an active VPN. Available servers depend on the country and protocol.")
         }
-        .disabled(model.busy || !model.serviceAvailable)
+        .disabled(model.showsBusy || !model.serviceAvailable)
         .confirmationDialog("Switch to OpenVPN and turn off post-quantum VPN?", isPresented: Binding(get: { pendingProtocol != nil }, set: { if !$0 { pendingProtocol = nil } }), titleVisibility: .visible) {
             if let selected = pendingProtocol {
                 Button("Switch and turn off post-quantum VPN") {

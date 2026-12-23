@@ -46,7 +46,9 @@ final class LocalLoginStartupService: LoginStartupService {
         // An old explicit denial must not become a new permission merely
         // because the replacement uses a different launchd label.
         if legacy == .requiresApproval || legacyDisabled || disabled { return .requiresApproval }
-        if !present { return legacy }
+        // macOS reports an item that was never registered as notFound. Startup is
+        // then simply off; refresh() keeps notFound for a failed inspection.
+        if !present { return legacy == .notFound ? .notRegistered : legacy }
         if authorization == .requiresApproval { return .requiresApproval }
         return loaded ? .enabled : .notRegistered
     }

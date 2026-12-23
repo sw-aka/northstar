@@ -43,21 +43,19 @@ Commands:
                           Set a separate startup location; one-off connects keep it
   quickconnect <country|last|recommended|status>
                           Set or read the Quick connect location
-  meshnet devices|invitations
-                          Read Meshnet devices, permissions or invitations
+  meshnet devices         Read Meshnet devices and permissions
   meshnet route PEER_ID|off|status
-                          Route internet through a permitted Meshnet peer
+                          Route internet through a permitted Meshnet peer;
+                          this disconnects any active VPN
   meshnet host on|off|status
                           Allow permitted peers to use this Mac's internet
+  meshnet direct on|off|status
+                          Let devices try a direct connection, or stay on Nord's relay
   meshnet name <nickname> Rename this device (empty string restores default)
   meshnet peer <ID> name <nickname>
   meshnet peer <ID> permission incoming|routing|lan|files|autoaccept on|off
   meshnet remove <ID> confirm
-                          Unregister an own device or unlink an external device
-  meshnet invite <email>  Send an invitation with no access grants
-  meshnet invitation <ID> accept|reject|revoke
-                          Accept grants no access until permissions are edited
-                          Traffic routing disconnects any active VPN
+                          Unregister another device of your own account
   files status            List current file transfers without starting receiving
   files send PEER_IP PATH [PATH ...]
   files receive on|off    Start or stop incoming offers; off cancels downloads
@@ -67,7 +65,10 @@ Commands:
   files accept ID FOLDER  Save an incoming transfer in a new folder inside FOLDER
   files cancel|reject ID  Cancel a transfer or decline an incoming offer
   set meshnet on|off       Linux-compatible spelling
-  login [--token-stdin]    Enter a Nord account token privately
+  login [--token-stdin] [--new-meshnet-device]
+                          Enter a Nord account token privately; the second option
+                          adds a new Meshnet device for Northstar if the one it
+                          used on this Mac is not in the account
   logout                  Disconnect and unregister this client's Meshnet identity
   service start|stop|status
                           Start or stop the networking service
@@ -86,7 +87,6 @@ Options:
 Install the service from Northstar.app first. Commands never launch or operate
 an app window. The official NordVPN app is not required. Generate a token at
 https://my.nordaccount.com/dashboard/nordvpn/ and enter it using login or the GUI.
-Browser sign-in is available in the app; private callback URLs are not CLI arguments.
 Trusted routers are recognized, not authenticated; adding one allows direct internet
 when startup VPN would otherwise connect. Keep-blocked mode can still block it.
 PF protection starts with the service, includes connection/bootstrap exceptions and
@@ -98,6 +98,7 @@ struct Options {
     var arguments: [String] = []
     var json = false
     var tokenStdin = false
+    var newMeshnetDevice = false
     var timeout: Double = 45
     var socket = ServiceClient.defaultSocket
     var city: String?
@@ -114,6 +115,7 @@ struct Options {
             case "--json": json = true
             case "--": positionals.append(contentsOf: arguments.dropFirst(index + 1)); index = arguments.count; continue
             case "--token-stdin": tokenStdin = true
+            case "--new-meshnet-device": newMeshnetDevice = true
             case "--timeout", "--socket", "--city", "--server":
                 let flag = arguments[index]; index += 1
                 guard index < arguments.count else { throw ClientError("usage", "\(flag) requires a value.") }
@@ -133,6 +135,7 @@ struct Options {
         if !positionals.isEmpty { command = positionals.removeFirst().lowercased() }
         self.arguments = positionals
         if tokenStdin && command != "login" { throw ClientError("usage", "--token-stdin is only valid with login.") }
+        if newMeshnetDevice && command != "login" { throw ClientError("usage", "--new-meshnet-device is only valid with login.") }
         if city != nil && !["connect", "c", "servers"].contains(command) { throw ClientError("usage", "--city is only valid with connect or servers.") }
         if server != nil && !["connect", "c"].contains(command) { throw ClientError("usage", "--server is only valid with connect.") }
     }
@@ -260,6 +263,10 @@ func run() throws {
         }
         let action = arguments[0]
         if action == "status" { try printStatus(client.status(), jsonOutput: options.json); return }
+        if action == "stop" && options.socket == ServiceClient.defaultSocket && !ServiceClient.isServiceRunning {
+            if !options.json { print("The networking service is already stopped.") }
+            return
+        }
         let response = try client.send(ServiceRequest(action))
         if action == "stop" && options.socket == ServiceClient.defaultSocket {
             let deadline = ProcessInfo.processInfo.systemUptime + 5
@@ -299,7 +306,15 @@ func run() throws {
             token = String(cString: pointer)
             memset(pointer, 0, strlen(pointer))
         }
-        let response = try client.send(ServiceRequest("login", token: token))
+        let response: ServiceResponse
+        do { response = try client.send(ServiceRequest("login", token: token)) }
+        catch let failure as ClientError where failure.code == ServiceResponse.meshDeviceMissing {
+            guard options.newMeshnetDevice else {
+                _ = try? client.send(ServiceRequest("login_cancel"))
+                throw ClientError(failure.code, "Nord accepted this token, but the Meshnet device Northstar used on this Mac is not in that account. Use a token from the account you used before, or run login again with --new-meshnet-device to add a new one. The official NordVPN app's own Meshnet device is not changed.")
+            }
+            response = try client.send(ServiceRequest("login_reset_meshnet"))
+        }
         if let status = response.status { try printStatus(status, jsonOutput: options.json) }
     case "logout", "disconnect", "d":
         guard arguments.isEmpty else { throw ClientError("usage", "This command takes no arguments.") }
@@ -484,14 +499,15 @@ func run() throws {
                 let action = arguments.count == 2 ? arguments[1] : "status"
                 let status = try action == "status" ? client.status() : client.send(ServiceRequest("mesh_host", enabled: action == "on")).status
                 if options.json { try json(status?.meshRouting) } else if let state = status?.meshRouting { print("Traffic hosting: \(state.hosting ? "active" : "off") (\(state.hostingSupported ? "supported" : "unavailable on this Mac"))") }
+            case "direct":
+                guard arguments.count <= 2, ["on", "off", "status"].contains(arguments.count == 2 ? arguments[1] : "status") else { throw ClientError("usage", "Use meshnet direct on|off|status.") }
+                let action = arguments.count == 2 ? arguments[1] : "status"
+                guard let status = try action == "status" ? client.status() : client.send(ServiceRequest("mesh_direct", enabled: action == "on")).status else { throw ClientError("service_response", "Meshnet status is unavailable.") }
+                if options.json { try json(status) } else { print("Direct Meshnet connections: \(status.meshDirect == true ? "allowed" : "off")") }
             case "devices":
                 guard arguments.count == 1 else { throw ClientError("usage", "Use meshnet devices.") }
                 guard let overview = try client.send(ServiceRequest("mesh_devices")).mesh else { throw ClientError("service_response", "Meshnet devices are unavailable.") }
                 if options.json { try json(overview) } else { for device in [overview.device] + overview.peers { print("\(device.identifier)  \(device.name)  \(device.ipAddresses.joined(separator: ", "))") } }
-            case "invitations":
-                guard arguments.count == 1 else { throw ClientError("usage", "Use meshnet invitations.") }
-                guard let invitations = try client.send(ServiceRequest("mesh_invitations")).invitations else { throw ClientError("service_response", "Meshnet invitations are unavailable.") }
-                if options.json { try json(invitations) } else { for item in invitations.received { print("Received  \(item.identifier)  \(item.email)") }; for item in invitations.sent { print("Sent  \(item.identifier)  \(item.email)") } }
             case "name":
                 guard arguments.count == 2 else { throw ClientError("usage", "Use meshnet name <nickname>.") }
                 if let status = try client.send(ServiceRequest("mesh_nickname", nickname: arguments[1])).status { try printStatus(status, jsonOutput: options.json) }
@@ -511,14 +527,8 @@ func run() throws {
                 } else { throw ClientError("usage", "Use meshnet peer <ID> name <nickname>, or meshnet peer <ID> permission incoming|routing|lan|files|autoaccept on|off.") }
                 if let status = try client.send(ServiceRequest("mesh_peer_update", peerId: arguments[1], changes: changes)).status { try printStatus(status, jsonOutput: options.json) }
             case "remove":
-                guard arguments.count == 3 && arguments[2] == "confirm" else { throw ClientError("usage", "Removing an own device unregisters it account-wide; external devices are unlinked. Use meshnet remove <ID> confirm.") }
+                guard arguments.count == 3 && arguments[2] == "confirm" else { throw ClientError("usage", "This unregisters the device from your account. Use meshnet remove <ID> confirm.") }
                 if let status = try client.send(ServiceRequest("mesh_peer_remove", peerId: arguments[1])).status { try printStatus(status, jsonOutput: options.json) }
-            case "invite":
-                guard arguments.count == 2 else { throw ClientError("usage", "Use meshnet invite <email>.") }
-                if let status = try client.send(ServiceRequest("mesh_invite", email: arguments[1], permissions: MeshInvitationPermissions())).status { try printStatus(status, jsonOutput: options.json) }
-            case "invitation":
-                guard arguments.count == 3 && ["accept", "reject", "revoke"].contains(arguments[2]) else { throw ClientError("usage", "Use meshnet invitation <ID> accept|reject|revoke.") }
-                if let status = try client.send(ServiceRequest("mesh_invitation", invitationId: arguments[1], permissions: arguments[2] == "accept" ? MeshInvitationPermissions() : nil, action: arguments[2])).status { try printStatus(status, jsonOutput: options.json) }
             default: throw ClientError("usage", "Unknown Meshnet command. Run northstar --help.")
             }
             return

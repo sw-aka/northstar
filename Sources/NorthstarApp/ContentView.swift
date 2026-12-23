@@ -23,7 +23,7 @@ struct ContentView: View {
                     }.padding(.horizontal, 11)
                 }.frame(minHeight: 0, maxHeight: .infinity)
                 VStack(alignment: .leading, spacing: 12) {
-                    if (model.statusPending && !model.updatingStatus) || !model.serviceAvailable {
+                    if (model.statusPending && !model.updatingStatus) || (!model.serviceAvailable && !model.starting) {
                         Label(model.statusPending ? "Waiting for service" : "Setup needed", systemImage: "exclamationmark.circle")
                             .font(.caption).foregroundStyle(StudioTheme.secondary)
                     }
@@ -35,7 +35,7 @@ struct ContentView: View {
                             Image(systemName: "person.crop.circle.fill").font(.system(size: 29, weight: .light)).foregroundStyle(StudioTheme.accent.opacity(0.65))
                             VStack(alignment: .leading, spacing: 3) {
                                 Text("Nord Account").font(.callout).lineLimit(1)
-                                Text(model.statusPending ? "Checking status" : model.authenticationRequired ? "Sign in again" : model.status?.loggedIn == true ? "Signed in" : "Sign in")
+                                Text(model.starting ? "Starting…" : model.statusPending ? "Checking status" : model.authenticationRequired ? "Sign in again" : model.status?.loggedIn == true ? "Signed in" : "Sign in")
                                     .font(.caption2).foregroundStyle(StudioTheme.secondary).lineLimit(1)
                             }
                             Spacer(minLength: 0)
@@ -43,7 +43,6 @@ struct ContentView: View {
                     }.buttonStyle(.plain).accessibilityIdentifier("sidebar-account")
                         .accessibilityAddTraits(model.page == .account ? [.isSelected] : [])
                         .accessibilityValue(model.page == .account ? "Selected" : "")
-                        .keyboardShortcut(AppPage.account.shortcut, modifiers: [.command])
                 }.padding(.horizontal, 20).padding(.bottom, 20)
             }
             .frame(minWidth: 184, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
@@ -69,21 +68,28 @@ struct ContentView: View {
                     }.font(.callout).padding().background(Color.orange.opacity(0.1))
                 }
                 if let error = model.visibleError { statusBanner(error, systemImage: "exclamationmark.triangle", dismiss: true) }
-                Group {
-                    switch model.page {
-                    case .vpn: OverviewView(model: model)
-                    case .locations: LocationsView(model: model)
-                    case .meshnet: MeshnetView(model: model)
-                    case .files: FilesView(model: model, transfers: model.transfers)
-                    case .account: AccountView(model: model)
-                    case .settings: SettingsView(model: model)
+                ZStack {
+                    if model.starting {
+                        startingView
+                    } else {
+                        switch model.page {
+                        case .vpn: OverviewView(model: model)
+                        case .locations: LocationsView(model: model)
+                        case .meshnet: MeshnetView(model: model)
+                        case .files: FilesView(model: model, transfers: model.transfers)
+                        case .account: AccountView(model: model)
+                        case .settings: SettingsView(model: model)
+                        }
                     }
                 }.frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                    .animation(.easeOut(duration: 0.25), value: model.starting)
             }
             .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
             .background(StudioTheme.background)
-            .navigationTitle(model.page == .vpn ? "" : model.page.rawValue)
-            .toolbarBackground(.visible, for: .windowToolbar)
+            .navigationTitle("")
+            .toolbarBackground(StudioTheme.background, for: .windowToolbar)
+            // Only Overview scrolls under the toolbar. Elsewhere a page header sits below it.
+            .toolbarBackground(model.page == .vpn ? .visible : .hidden, for: .windowToolbar)
             .toolbar {
                 if #available(macOS 26, *) {
                     ToolbarItem(placement: .status) { activityIndicator }
@@ -108,6 +114,17 @@ struct ContentView: View {
         .controlSize(.regular).disabled(model.stopping)
     }
 
+    private var startingView: some View {
+        VStack(spacing: 18) {
+            NorthstarMark().fill(StudioTheme.accent).frame(width: 44, height: 44).accessibilityHidden(true)
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small).accessibilityHidden(true)
+                Text("Starting Northstar…").foregroundStyle(StudioTheme.secondary)
+            }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityElement(children: .combine).accessibilityIdentifier("starting")
+    }
+
     private var sidebarToggle: some View {
         Button {
             model.sidebarVisibility = model.sidebarVisibility == .detailOnly ? .all : .detailOnly
@@ -123,7 +140,6 @@ struct ContentView: View {
         .accessibilityLabel("Toggle sidebar")
         .accessibilityValue(model.sidebarVisibility == .detailOnly ? "Hidden" : "Shown")
         .accessibilityIdentifier("toggle-sidebar")
-        .keyboardShortcut("s", modifiers: [.command, .control])
     }
 
     private var activityIndicator: some View {
@@ -141,7 +157,7 @@ struct ContentView: View {
             }
             .foregroundStyle(model.page == page ? StudioTheme.text : StudioTheme.secondary)
             .padding(.horizontal, 12).frame(height: 40)
-            .background(model.page == page ? StudioTheme.surface : Color.clear, in: RoundedRectangle(cornerRadius: 12))
+            .background(model.page == page ? StudioTheme.selection : Color.clear, in: RoundedRectangle(cornerRadius: 12))
             .contentShape(RoundedRectangle(cornerRadius: 12))
         }.buttonStyle(.plain)
             .focused($focusedPage, equals: page)
@@ -153,8 +169,6 @@ struct ContentView: View {
             .accessibilityAddTraits(model.page == page ? [.isSelected] : [])
             .accessibilityValue(model.page == page ? "Selected" : "")
             .accessibilityIdentifier("navigation-\(page)")
-            .keyboardShortcut(page.shortcut, modifiers: [.command])
-
     }
 
     private func statusBanner(_ text: String, systemImage: String, dismiss: Bool = false) -> some View {
@@ -184,7 +198,42 @@ struct AccountView: View {
             : ("Unavailable", "exclamationmark.circle")
     }
     var body: some View {
+        VStack(spacing: 0) {
+            PageHeader("Account", subtitle: needsSetup ? "Two steps to get Northstar ready." : "Your Nord sign-in and the background service.").formPageHeader()
+            page
+        }
+    }
+    /// Nothing works before the service is installed, so that comes first.
+    private var needsSetup: Bool { !model.serviceAvailable && !model.starting && !model.statusPending }
+    private var setupSteps: some View {
+        Section {
+            HStack(alignment: .center, spacing: 16) {
+                SettingsLabel("1. Install the background service", detail: "It runs the VPN and Meshnet. macOS asks for an administrator password.")
+                Spacer(minLength: 0)
+                Button("Install Background Service…") { model.installService() }
+                    .primaryAction().controlSize(.large).disabled(model.showsBusy)
+                    .accessibilityIdentifier("install-service")
+            }.padding(.vertical, 6)
+            SettingsLabel("2. Sign in with your Nord account", detail: "Available when the service is installed.")
+                .foregroundStyle(StudioTheme.secondary).padding(.vertical, 6)
+        } header: { Text("Set Up Northstar") }
+    }
+    private var page: some View {
         Form {
+            if needsSetup { setupSteps } else { account }
+            Section {
+                LabeledContent("Close window", value: "Keep connections running in the menu bar")
+                LabeledContent("Quit Northstar (⌘Q)", value: "Stop the app and all networking services")
+            } header: { Text("App Behavior") }
+        }.settingsForm().buttonStyle(.bordered)
+        .confirmationDialog("Set up Northstar’s Meshnet again?", isPresented: $model.confirmingMeshSetup, titleVisibility: .visible) {
+            Button("Set Up Again") { model.setUpMeshAgain() }
+            Button("Cancel", role: .cancel) { model.cancelMeshSetup() }
+        } message: {
+            Text("You’re signed in to Nord, but the Meshnet device Northstar used on this Mac isn’t in this account. Northstar can add a new one. Your VPN settings stay the same, but you need to set up Northstar’s Meshnet permissions and traffic routing again.\n\nThe official NordVPN app has its own Meshnet device, which this doesn’t change.\n\nIf you have more than one Nord account, cancel and sign in to the one you used before.")
+        }
+    }
+    @ViewBuilder private var account: some View {
             Section {
                 HStack(spacing: 16) {
                     Image(systemName: model.status?.loggedIn == true ? "person.crop.circle.badge.checkmark" : "person.crop.circle")
@@ -193,13 +242,13 @@ struct AccountView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Nord Account").font(.title2).fontWeight(.semibold)
                         Text(model.authenticationRequired ? "Sign in again to resume VPN and Meshnet." : model.status?.loggedIn == true ? "You’re signed in to Northstar." : "Sign in to connect your VPN and devices.")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(StudioTheme.secondary)
                     }
                 }.padding(.vertical, 12)
                 if model.status?.loggedIn == true {
                     LabeledContent("Account") {
                         Button("Sign Out…", role: .destructive) { confirmingLogout = true }
-                            .disabled(model.busy)
+                            .disabled(model.showsBusy)
                             .confirmationDialog("Sign out and unlink this Mac?", isPresented: $confirmingLogout) {
                                 Button("Sign out and unlink", role: .destructive) { model.perform(ServiceRequest("logout")) }
                             } message: { Text("VPN and Meshnet will disconnect. Signing in again creates a new Meshnet identity for this Mac.") }
@@ -207,68 +256,51 @@ struct AccountView: View {
                     DisclosureGroup("Replace access token") { tokenEntry }
                 } else {
                     if model.authenticationRequired {
-                        Text("Your settings and this Mac’s Meshnet identity are saved. Use a new token from the same Nord account; your enabled connections will resume automatically.")
-                            .font(.callout).foregroundStyle(.secondary)
-                        tokenEntry
+                        Text("Your settings and this Mac’s Meshnet identity are saved. Sign in to the same Nord account and your enabled connections will resume.")
+                            .font(.callout).foregroundStyle(StudioTheme.secondary)
                     }
                     if model.status?.firewall?.active == true {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("Turn off the kill switch to allow browser sign-in.").foregroundStyle(.secondary)
-                            Button("Turn Off Kill Switch for Sign-In") { model.perform(ServiceRequest("network_preferences", killSwitch: "off")) }.disabled(model.busy)
+                            Text("The kill switch is blocking your browser. Turn it off to create a token on Nord’s website.").foregroundStyle(StudioTheme.secondary)
+                            Button("Turn Off Kill Switch for Sign-In") { model.perform(ServiceRequest("network_preferences", killSwitch: "off")) }.disabled(model.showsBusy)
                         }
                     }
-                    HStack {
-                        Button("Sign In with Nord Account…") { model.beginBrowserSignIn() }
-                            .primaryAction().controlSize(.large)
-                            .disabled(model.busy || !model.serviceAvailable || model.statusPending || model.status?.firewall?.active == true)
-                            .accessibilityIdentifier("browser-sign-in")
-                        if model.browserSigningIn {
-                            ProgressView().controlSize(.small)
-                            Button("Cancel") { model.cancelBrowserSignIn() }
-                        }
-                    }.padding(.vertical, 6)
-                    if !model.authenticationRequired {
-                        DisclosureGroup("Use an access token") { tokenEntry }
-                    }
+                    tokenEntry
                 }
             } footer: {
-                Text(model.status?.loggedIn == true ? "Northstar has its own Meshnet device identity." : "Sign-in opens your browser. Your password stays with Nord.")
+                Text(model.status?.loggedIn == true ? "Northstar has its own Meshnet device identity." : "You create the token on Nord’s website, so your password stays with Nord.")
             }
             Section {
                 LabeledContent {
                     Label(serviceState.title, systemImage: serviceState.icon)
-                        .foregroundStyle(model.serviceAvailable && !model.statusPending ? Color.green : .secondary)
+                        .foregroundStyle(model.serviceAvailable && !model.statusPending ? StudioTheme.success : StudioTheme.secondary)
                 } label: { Text("Background service") }
                 if !model.serviceAvailable || model.serviceNeedsUpdate {
                     Button(!model.serviceAvailable ? "Install Background Service…" : "Update Background Service…") { model.installService() }
-                        .primaryAction().disabled(model.busy)
+                        .primaryAction().disabled(model.showsBusy)
                 } else {
                     DisclosureGroup("Service details") {
                         LabeledContent("Version", value: model.status?.version ?? "Unknown")
                         LabeledContent("Troubleshooting") {
                             Button("Reinstall Service…") { model.installService() }
-                                .disabled(model.busy)
+                                .disabled(model.showsBusy)
                         }
                     }
                 }
             } header: { Text("Service") } footer: {
                 Text(model.serviceAvailable ? "The app and command line share one background service." : "macOS will ask for administrator permission to install the networking service.")
             }
-            Section {
-                LabeledContent("Close window", value: "Keep connections running in the menu bar")
-                LabeledContent("Quit Northstar (⌘Q)", value: "Stop the app and all networking services")
-            } header: { Text("App Behavior") }
-        }.settingsForm().buttonStyle(.bordered)
     }
     private var tokenEntry: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Generate a token in your Nord account. It is stored privately by the background service.")
-                .font(.callout).foregroundStyle(.secondary)
+                .font(.callout).foregroundStyle(StudioTheme.secondary)
             Link("Open Nord Account", destination: URL(string: "https://my.nordaccount.com/dashboard/nordvpn/")!)
             SecureField("Access token", text: $token).textFieldStyle(.roundedBorder).onSubmit(signIn)
                 .accessibilityIdentifier("account-access-token")
             Button(model.authenticationRequired || model.status?.loggedIn == true ? "Update Access Token" : "Sign In with Access Token", action: signIn)
-                .disabled(model.busy || token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !model.serviceAvailable)
+                .primaryAction()
+                .disabled(model.showsBusy || token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !model.serviceAvailable)
                 .accessibilityIdentifier("save-access-token")
         }.padding(.vertical, 8)
     }

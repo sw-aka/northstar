@@ -69,6 +69,9 @@ pub struct Broker {
     owner: String,
     local_mesh: HashSet<IpAddr>,
     allow_lan: Option<bool>,
+    devices: HashSet<[u8; 32]>,
+    /// Devices that may use a direct path.
+    direct: HashSet<[u8; 32]>,
     path: fn() -> PathSnapshot,
 }
 impl Broker {
@@ -89,6 +92,8 @@ impl Broker {
             owner: format!("mesh-direct-{id}"),
             local_mesh: HashSet::new(),
             allow_lan: None,
+            devices: HashSet::new(),
+            direct: HashSet::new(),
             path,
         }
     }
@@ -141,8 +146,8 @@ impl Broker {
         if self.local_mesh != local_mesh {
             self.revoke();
         }
-        self.controller
-            .set_peers(map.peers.iter().flatten().map(|p| p.base.public_key.0));
+        self.devices = map.peers.iter().flatten().map(|p| p.base.public_key.0).collect();
+        self.controller.set_peers(self.devices.iter().copied());
         self.controller
             .set_infrastructure(map.derp_servers.iter().flatten().flat_map(|s| {
                 [s.stun_port, s.stun_plaintext_port]
@@ -152,6 +157,21 @@ impl Broker {
             }));
         self.local_mesh = local_mesh;
         self.prune();
+    }
+    /// Other devices stay on the relay: nothing is sent to their direct
+    /// addresses, address tests included, so they cannot switch either.
+    pub fn allow_direct(&mut self, peers: HashSet<[u8; 32]>) {
+        self.direct = peers;
+        let held: Vec<_> = self.leases.keys().filter(|c| self.held(c)).copied().collect();
+        for c in held {
+            self.controller.deny(c);
+            self.leases.remove(&c);
+            self.retired.insert(c.endpoint.ip());
+        }
+    }
+    fn held(&self, c: &Candidate) -> bool {
+        // Address discovery talks WireGuard to a relay server, not to a device.
+        self.devices.contains(&c.peer) && !self.direct.contains(&c.peer)
     }
     pub fn revoke(&mut self) {
         self.controller.revoke_all();
@@ -230,7 +250,20 @@ impl Broker {
         if !self.retired.is_empty() {
             return Ok(true);
         }
-        let requests = self.controller.drain_requests(8);
+        let mut requests = Vec::new();
+        while requests.len() < 8 {
+            let drained = self.controller.drain_requests(8 - requests.len());
+            if drained.is_empty() {
+                break;
+            }
+            for c in drained {
+                if self.held(&c) {
+                    self.controller.deny(c);
+                } else {
+                    requests.push(c);
+                }
+            }
+        }
         if !requests.is_empty() {
             let snapshot = Addresses::read()?;
             for c in requests {

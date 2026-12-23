@@ -9,9 +9,30 @@ struct FilesView: View {
     @State private var confirmingDisable = false
     @State private var automaticFolder: URL?
     @State private var confirmingAutomatic = false
+    /// Dropped files wait here until the user confirms the device and sends them.
+    @State private var dropped: [URL] = []
+    @State private var dropTargeted = false
     private var peers: [MeshPeer] { model.status?.peers.filter { !$0.addresses.isEmpty } ?? [] }
     private var selectedRecipient: MeshPeer? { peers.first { $0.addresses.first == selectedPeer } }
     var body: some View {
+        VStack(spacing: 0) {
+            PageHeader("Files", subtitle: "Send files to your Meshnet devices, and receive them here.").formPageHeader()
+            page
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            let files = urls.filter(\.isFileURL)
+            guard !files.isEmpty && !peers.isEmpty else { return false }
+            dropped = files
+            return true
+        } isTargeted: { dropTargeted = $0 && !peers.isEmpty }
+        .overlay {
+            if dropTargeted {
+                RoundedRectangle(cornerRadius: 17).strokeBorder(StudioTheme.accent, lineWidth: 2)
+                    .padding(8).allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+    }
+    private var page: some View {
         Form {
             if let error = transfers.error {
                 HStack(alignment: .top) {
@@ -27,15 +48,15 @@ struct FilesView: View {
                     if model.authenticationRequired {
                         Button("Open Account") { model.page = .account }
                     } else if model.statusPending || model.status?.meshRequested == true {
-                        Button("Open Meshnet") { model.page = .meshnet }
+                        Button("Open Devices") { model.page = .meshnet }
                     } else {
-                        Button("Turn on Meshnet") { model.perform(ServiceRequest("meshnet", enabled: true)) }.disabled(model.busy || model.status?.loggedIn != true)
+                        Button("Turn On Meshnet") { model.perform(ServiceRequest("meshnet", enabled: true)) }.disabled(model.showsBusy || model.status?.loggedIn != true)
                     }
                 }.font(.callout)
             }
             Section {
                 if peers.isEmpty {
-                    Text(model.authenticationRequired ? "Your linked devices will return after you sign in." : "Link a device in Meshnet to send it files.").foregroundStyle(.secondary)
+                    Text(model.authenticationRequired ? "Your linked devices will return after you sign in." : "Link a device in Devices to send it files.").foregroundStyle(StudioTheme.secondary)
                 } else {
                     HStack(alignment: .center) {
                         Text("Send to")
@@ -45,12 +66,19 @@ struct FilesView: View {
                             .accessibilityIdentifier("file-recipient")
                     }
                     HStack {
-                        Label("Files and folders", systemImage: "doc.on.doc")
-                            .foregroundStyle(.secondary)
+                        Label(dropped.isEmpty ? "Choose files, or drop them here" : droppedSummary, systemImage: "doc.on.doc")
+                            .foregroundStyle(dropped.isEmpty ? StudioTheme.secondary : StudioTheme.text).lineLimit(2).truncationMode(.middle)
                         Spacer()
-                        Button("Choose Files…") { chooseFiles() }.primaryAction()
-                            .disabled(selectedRecipient == nil || !transfers.meshAvailable || transfers.busy)
-                            .accessibilityIdentifier("send-files")
+                        if dropped.isEmpty {
+                            Button("Choose Files…") { chooseFiles() }.primaryAction()
+                                .disabled(!canSend).accessibilityIdentifier("send-files")
+                        } else {
+                            Button("Clear") { dropped = [] }.accessibilityIdentifier("clear-dropped-files")
+                            Button(selectedRecipient.map { "Send to \($0.name)" } ?? "Send") {
+                                guard let address = selectedRecipient?.addresses.first else { return }
+                                transfers.send(peer: address, paths: dropped.map(\.path)); dropped = []
+                            }.primaryAction().lineLimit(1).disabled(!canSend).accessibilityIdentifier("send-dropped-files")
+                        }
                     }
                 }
             } header: { Text("Send Files") } footer: {
@@ -59,9 +87,9 @@ struct FilesView: View {
             Section {
                 if transfers.transfers.isEmpty {
                     VStack(spacing: 10) {
-                        Image(systemName: "tray").font(.system(size: 32, weight: .light)).foregroundStyle(.secondary).accessibilityHidden(true)
+                        Image(systemName: "tray").font(.system(size: 32, weight: .light)).foregroundStyle(StudioTheme.secondary).accessibilityHidden(true)
                         Text("No transfers yet").font(.headline)
-                        Text("Send a file, or turn on receiving below.").font(.callout).foregroundStyle(.secondary)
+                        Text("Send a file, or turn on receiving below.").font(.callout).foregroundStyle(StudioTheme.secondary)
                     }.frame(maxWidth: .infinity).padding(.vertical, 28)
                 } else {
                     ForEach(transfers.transfers.reversed()) { transfer in transferRow(transfer) }
@@ -81,7 +109,7 @@ struct FilesView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Receive files")
                         Label(receivingStatus, systemImage: !model.statusPending && transfers.meshAvailable && transfers.receivingEnabled && transfers.running ? "checkmark.circle.fill" : "circle")
-                            .font(.callout).foregroundStyle(!model.statusPending && transfers.meshAvailable && transfers.receivingEnabled && transfers.running ? Color.green : .secondary)
+                            .font(.callout).foregroundStyle(!model.statusPending && transfers.meshAvailable && transfers.receivingEnabled && transfers.running ? StudioTheme.success : StudioTheme.secondary)
                     }
                 }.toggleStyle(.switch).disabled(transfers.busy || (!transfers.meshAvailable && !transfers.receivingEnabled))
                     .accessibilityLabel("Receive files").accessibilityHint(receivingStatus)
@@ -95,11 +123,12 @@ struct FilesView: View {
                         Text("Save incoming files to a folder")
                         if transfers.autoAcceptFolder == nil {
                             Text(!transfers.running ? "Turn on receiving to view settings." : transfers.receivingEnabled ? "Off. Choose a folder to enable." : "Off. Turn on receiving to choose a folder.")
-                                .font(.callout).foregroundStyle(.secondary)
+                                .font(.callout).foregroundStyle(StudioTheme.secondary)
                         }
                     }
                     Spacer()
-                    if transfers.autoAcceptFolder != nil {
+                    if let folder = transfers.autoAcceptFolder {
+                        Button("Open Folder") { NSWorkspace.shared.open(URL(fileURLWithPath: folder, isDirectory: true)) }
                         Button("Turn Off") { transfers.setAutoAcceptFolder(nil) }
                             .disabled(transfers.busy || !transfers.meshAvailable)
                             .accessibilityIdentifier("disable-automatic-file-saving")
@@ -112,11 +141,11 @@ struct FilesView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         SelectableValue(folder, font: .monospacedSystemFont(ofSize: NSFont.preferredFont(forTextStyle: .callout).pointSize, weight: .regular))
                         Text(model.statusPending ? "Meshnet status unavailable" : transfers.autoAcceptActive && transfers.running && transfers.meshAvailable ? "Ready for permitted devices" : transfers.receivingEnabled && transfers.running && transfers.meshAvailable ? "The saving folder needs attention" : "Paused until receiving and Meshnet are ready")
-                            .font(.callout).foregroundStyle(.secondary)
+                            .font(.callout).foregroundStyle(StudioTheme.secondary)
                     }
                 }
                 if let warning = transfers.autoAcceptError {
-                    Label(warning, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(Color.orange).fixedSize(horizontal: false, vertical: true)
+                    Label(warning, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(StudioTheme.warning).fixedSize(horizontal: false, vertical: true)
                 }
             } header: { Text("Automatic Saving") } footer: {
                 Text("Only devices with “Accept files without asking” permission can save here automatically. Each transfer gets its own folder. Downloaded files are never opened automatically.")
@@ -137,6 +166,10 @@ struct FilesView: View {
             .confirmationDialog("Turn off receiving?", isPresented: $confirmingDisable, titleVisibility: .visible) {
                 Button("Turn off and cancel downloads", role: .destructive) { transfers.setReceiving(false) }
             } message: { Text("Incoming transfers in progress will be canceled. Outgoing transfers will continue.") }
+    }
+    private var canSend: Bool { selectedRecipient != nil && transfers.meshAvailable && !transfers.busy }
+    private var droppedSummary: String {
+        dropped.count == 1 ? dropped[0].lastPathComponent : "\(dropped[0].lastPathComponent) and \(dropped.count - 1) more"
     }
     private var receivingStatus: String {
         if model.authenticationRequired { return "Sign in again to receive files" }
@@ -170,6 +203,8 @@ struct FilesView: View {
                         .revealOnKeyboardFocus()
                 } else if !transfer.isFinished {
                     Button("Cancel") { transfers.cancel(transfer) }.revealOnKeyboardFocus()
+                } else if transfer.state == "finished", let folder = transfers.savedFolders[transfer.identifier] {
+                    Button("Open Folder") { NSWorkspace.shared.open(folder) }.revealOnKeyboardFocus()
                 }
             }.disabled(transfers.busy)
             if transfer.state == "protection_failed" {

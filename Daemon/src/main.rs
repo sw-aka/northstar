@@ -5,7 +5,9 @@ mod engine;
 mod firewall;
 mod lifecycle;
 mod mesh;
+mod mesh_health;
 mod mesh_host;
+mod mesh_ping;
 mod mesh_routing;
 mod mesh_transport;
 mod network;
@@ -188,7 +190,7 @@ fn run() -> Result<()> {
                 let response = match peer_uid(&stream) {
                     Ok(uid) if uid == owner || uid == 0 => match read_request(&mut stream) {
                         Ok(request) => {
-                            let stopping = matches!(request, Request::Stop {});
+                            let stopping = matches!(request, Request::Stop { .. });
                             if stopping && !socket_activated {
                                 Response::failure("Update the background service from Account before using Quit. Its launchd configuration must support stopping.".into())
                             } else {
@@ -203,7 +205,8 @@ fn run() -> Result<()> {
                         "This account is not authorized to control Northstar".into(),
                     ),
                 };
-                stream.set_write_timeout(Some(Duration::from_secs(3)))?;
+                // This fails when the client has left, which must not end the service.
+                let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
                 if let Ok(mut bytes) = serde_json::to_vec(&response) {
                     bytes.push(b'\n');
                     let _ = stream.write_all(&bytes);

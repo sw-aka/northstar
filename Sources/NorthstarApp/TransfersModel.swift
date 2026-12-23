@@ -13,6 +13,8 @@ final class TransfersModel: ObservableObject {
     @Published private(set) var autoAcceptActive = false
     @Published private(set) var autoAcceptError: String?
     @Published var error: String?
+    /// Where this app saved incoming transfers, for opening the folder afterwards.
+    @Published private(set) var savedFolders: [String: URL] = [:]
     var pageVisible = false {
         didSet { if pageVisible && !oldValue { Task { await discoverRunningHelper() } } }
     }
@@ -71,6 +73,7 @@ final class TransfersModel: ObservableObject {
         }
     }
     func accept(_ transfer: FileTransfer, destination: URL) {
+        savedFolders[transfer.identifier] = destination
         command(TransferRequest(op: "accept", transferId: transfer.identifier, destination: destination.path))
     }
     func reject(_ transfer: FileTransfer) { command(TransferRequest(op: "reject", transferId: transfer.identifier)) }

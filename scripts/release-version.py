@@ -4,7 +4,8 @@
 Reads the repository's existing tag names, one per line, on standard input and
 prints the version to build, without the leading "v".
 
-  release-version.py test               next test build: 1.00, 1.01, 1.02, ...
+  release-version.py test               next test build: the highest earlier build
+                                        with PATCH one higher (1.1.1, 1.1.2, ...)
   release-version.py release VERSION    VERSION (MAJOR.MINOR.PATCH), only if it
                                         is higher than every earlier release
   release-version.py latest test|release
@@ -13,25 +14,33 @@ prints the version to build, without the leading "v".
 
 Test builds count up by themselves. A release version is always chosen by a
 person and is refused unless it is new and higher.
+
+The first test builds were numbered v1.00 and v1.01. Version tools read 1.01 as
+1.1, so such a tag counts as MAJOR.MINOR.0 and the build after v1.01 is 1.1.1.
 """
 import re
 import sys
 
-TEST = re.compile(r"v([0-9]+)\.([0-9]{2,})")
+TEST = re.compile(r"v([0-9]+)\.(?:([0-9]+)\.([0-9]+)|([0-9]{2,}))")
 RELEASE = re.compile(r"v([0-9]+)\.([0-9]+)\.([0-9]+)")
 
 
+def number(match):
+    """(major, minor, patch); an old two-part test tag has patch 0."""
+    parts = [int(part) for part in match.groups() if part is not None]
+    return tuple(parts + [0] * (3 - len(parts)))
+
+
 def numbers(tags, pattern):
-    return [tuple(int(part) for part in match.groups())
-            for match in (pattern.fullmatch(tag.strip()) for tag in tags) if match]
+    return [number(match) for match in (pattern.fullmatch(tag.strip()) for tag in tags) if match]
 
 
 def next_test(tags):
     earlier = numbers(tags, TEST)
     if not earlier:
-        return "1.00"
-    major, minor = max(earlier)
-    return f"{major}.{minor + 1:02d}"
+        return "1.0.0"
+    major, minor, patch = max(earlier)
+    return f"{major}.{minor}.{patch + 1}"
 
 
 def check_release(tags, requested):
@@ -52,8 +61,8 @@ def latest(tags, pattern):
     best = None
     for tag in tags:
         match = pattern.fullmatch(tag.strip())
-        if match and (best is None or tuple(map(int, match.groups())) > best[0]):
-            best = (tuple(map(int, match.groups())), tag.strip())
+        if match and (best is None or number(match) > best[0]):
+            best = (number(match), tag.strip())
     return best[1] if best else ""
 
 

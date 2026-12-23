@@ -10,29 +10,29 @@ struct MeshRoutingView: View {
                 if model.authenticationRequired {
                     HStack {
                         Label("Sign in again to resume Meshnet routing.", systemImage: "person.crop.circle")
-                            .font(.callout).foregroundStyle(.secondary)
+                            .font(.callout).foregroundStyle(StudioTheme.secondary)
                         Spacer()
                         Button("Open Account") { model.page = .account }
                     }
                 } else {
                     if model.statusPending {
                         HStack {
-                            Label("Routing status unavailable", systemImage: "clock").font(.callout).foregroundStyle(Color.orange)
+                            Label("Routing status unavailable", systemImage: "clock").font(.callout).foregroundStyle(StudioTheme.warning)
                             Spacer()
-                            if routing.exitPeer != nil { Button("Stop routing") { model.perform(ServiceRequest("mesh_route")) }.disabled(model.busy) }
+                            if routing.exitPeer != nil { Button("Stop Routing") { model.perform(ServiceRequest("mesh_route")) }.disabled(model.showsBusy) }
                         }
                     } else if let name = routing.exitName ?? routing.exitPeer {
                         HStack {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(name).font(.body)
                                 Label(routeLabel(routing.state), systemImage: routing.state == "connected" ? "checkmark.circle.fill" : "clock")
-                                    .font(.callout).foregroundStyle(routing.state == "connected" ? Color.green : muted)
+                                    .font(.callout).foregroundStyle(routing.state == "connected" ? StudioTheme.success : muted)
                             }
                             Spacer()
-                            Button("Stop routing") { model.perform(ServiceRequest("mesh_route")) }.disabled(model.busy)
+                            Button("Stop Routing") { model.perform(ServiceRequest("mesh_route")) }.disabled(model.showsBusy)
                         }
                     } else {
-                        Text("Choose a device in Manage Devices to use its internet connection.")
+                        Text("To use another device’s internet connection, open its Actions menu above.")
                             .font(.callout).foregroundStyle(muted)
                     }
                     if routing.hostingSupported {
@@ -43,28 +43,28 @@ struct MeshRoutingView: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("Share this Mac’s internet")
                                 Text(hostingDetail(routing))
-                                    .font(.callout).foregroundStyle(.secondary)
+                                    .font(.callout).foregroundStyle(StudioTheme.secondary)
                             }
-                        }.toggleStyle(.switch).disabled(model.busy || hostingBlockReason(routing) != nil)
+                        }.toggleStyle(.switch).disabled(model.showsBusy || hostingBlockReason(routing) != nil)
                             .accessibilityLabel("Share this Mac’s internet")
                             .accessibilityHint(hostingDetail(routing))
                             .accessibilityIdentifier("meshnet-host-routing")
                         if routing.hosting && !model.statusPending {
-                            Label("Traffic hosting is active", systemImage: "checkmark.circle.fill").font(.callout).foregroundStyle(Color.green)
+                            Label("Sharing is on", systemImage: "checkmark.circle.fill").font(.callout).foregroundStyle(StudioTheme.success)
                         } else if routing.hostingDesired == true && !model.statusPending {
-                            Label("Traffic hosting is reconnecting…", systemImage: "clock").font(.callout).foregroundStyle(muted)
+                            Label("Sharing is reconnecting…", systemImage: "clock").font(.callout).foregroundStyle(muted)
                         }
                     } else {
-                        Text("Hosting internet traffic is not available on this Mac.").font(.callout).foregroundStyle(muted)
+                        Text("Sharing this Mac’s internet is not available on this Mac.").font(.callout).foregroundStyle(muted)
                     }
                 }
             } header: { Text("Internet Routing") } footer: {
                 if routing.hostingSupported && !model.authenticationRequired {
-                    Text("Sharing uses this Mac’s direct IPv4 connection. Disconnect the VPN and Meshnet exit, and turn off Keep blocked, before enabling it.")
+                    Text("Sharing uses this Mac’s direct IPv4 connection. Disconnect the VPN, stop routing through another device, and turn off Keep blocked before you turn it on.")
                 }
             }
                 .confirmationDialog("Share this Mac’s internet connection?", isPresented: $confirmingHosting, titleVisibility: .visible) {
-                    Button("Enable traffic hosting") { model.perform(ServiceRequest("mesh_host", enabled: true)) }
+                    Button("Share This Mac’s Internet") { model.perform(ServiceRequest("mesh_host", enabled: true)) }
                 } message: { Text("Devices with your routing permission can send internet traffic through this Mac. Their traffic uses this Mac’s internet connection.") }
         }
     }

@@ -605,10 +605,22 @@ impl<E: Backoff> State<E> {
                 return Ok(());
             }
         }
+        let local_endpoints =
+            self.gather_provider_local_endpoints(EndpointProviderType::LocalInterfaces);
         let session = State::get_connectivty_check_state(
             &mut self.endpoint_connectivity_check_state,
             &session_id,
         )?;
+        // Northstar: every local address is tested through the same socket, so
+        // the peer reports which one it really saw. A pong for that address must
+        // not validate another one, such as the VPN tunnel's own address.
+        if let Ok(seen) = event.msg.get_ping_source_address()
+            && session.provider_type == ApiEndpointProvider::Local
+            && seen != session.local_endpoint_candidate.udp.ip()
+            && local_endpoints.iter().any(|local| seen == local.udp.ip())
+        {
+            return Ok(());
+        }
         session.validated_stamp = Some(stamp);
         session
             .handle_pong_rx_event(event, self.io.wg_endpoint_publisher.clone())

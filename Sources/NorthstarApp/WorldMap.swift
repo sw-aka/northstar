@@ -11,7 +11,7 @@ struct WorldMap: View, Equatable {
         self.model = model
         countryCode = model.status?.vpn != "disconnected" ? model.status?.countryCode : nil
         countries = model.countries
-        disabled = model.busy || model.statusPending || model.status?.loggedIn != true
+        disabled = model.showsBusy || model.statusPending || model.status?.loggedIn != true
         connected = model.confirmedVPNConnected
     }
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {

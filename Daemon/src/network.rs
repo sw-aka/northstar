@@ -29,6 +29,48 @@ pub struct Network {
     post_quantum: bool,
 }
 
+/// `clear` recognizes these routes by the leading `-ifscope`.
+fn probe_route(gateway: &Gateway, address: IpAddr) -> Vec<String> {
+    vec![
+        "-ifscope".into(),
+        gateway.interface.clone(),
+        "-host".into(),
+        address.to_string(),
+        gateway.address.clone(),
+    ]
+}
+
+/// Delete a recorded probe route if it still exists; false means retry later.
+fn remove_probe_route(args: &[String]) -> bool {
+    let [_, interface, _, address, gateway] = args else {
+        return false;
+    };
+    let Ok(address) = address.parse::<IpAddr>() else {
+        return false;
+    };
+    let gateway = Gateway {
+        address: gateway.clone(),
+        interface: interface.clone(),
+    };
+    let exists = || static_host_route(address, &gateway, true);
+    // The routes of a removed interface went with it.
+    let interface_gone = std::ffi::CString::new(interface.as_str())
+        .is_ok_and(|name| unsafe { libc::if_nametoindex(name.as_ptr()) } == 0);
+    if interface_gone {
+        return true;
+    }
+    // Delete nothing that the kernel's table does not prove to be this route.
+    match exists() {
+        Ok(true) => {}
+        Ok(false) => return true,
+        Err(_) => return false,
+    }
+    let mut command = vec!["-n", "delete"];
+    command.extend(args.iter().map(String::as_str));
+    let _ = run("/sbin/route", &command);
+    matches!(exists(), Ok(false))
+}
+
 fn run(program: &str, args: &[&str]) -> Result<String> {
     let out = Command::new(program)
         .args(args)
@@ -216,6 +258,10 @@ pub(crate) fn directly_connected(output: &str, endpoint: IpAddr, interface: &str
 // route with the same prefix. Read the kernel's static table for ownership;
 // never infer absence from whichever scoped route an ordinary lookup selects.
 pub(crate) fn owned_static_endpoint(endpoint: IpAddr, physical: &Gateway) -> Result<bool> {
+    static_host_route(endpoint, physical, false)
+}
+/// `scoped` looks for a route that only sockets bound to the interface use.
+fn static_host_route(endpoint: IpAddr, physical: &Gateway, scoped: bool) -> Result<bool> {
     let name = std::ffi::CString::new(physical.interface.as_str())?;
     let index = unsafe { libc::if_nametoindex(name.as_ptr()) };
     if index == 0 {
@@ -262,7 +308,7 @@ pub(crate) fn owned_static_endpoint(endpoint: IpAddr, physical: &Gateway) -> Res
         } == 0
         {
             bytes.truncate(size);
-            return static_endpoint_in_table(&bytes, endpoint, physical, index);
+            return static_endpoint_in_table(&bytes, endpoint, physical, index, scoped);
         }
         if std::io::Error::last_os_error().raw_os_error() != Some(libc::ENOMEM) {
             break;
@@ -276,6 +322,7 @@ fn static_endpoint_in_table(
     endpoint: IpAddr,
     physical: &Gateway,
     index: u32,
+    scoped: bool,
 ) -> Result<bool> {
     let (gateway, zone) = physical
         .address
@@ -370,7 +417,10 @@ fn static_endpoint_in_table(
         if addrs.iter().any(|byte| *byte != 0) {
             bail!("Unsupported macOS route address payload");
         }
-        let required = libc::RTF_UP | libc::RTF_HOST | libc::RTF_GATEWAY | libc::RTF_STATIC;
+        let mut required = libc::RTF_UP | libc::RTF_HOST | libc::RTF_GATEWAY | libc::RTF_STATIC;
+        if scoped {
+            required |= libc::RTF_IFSCOPE;
+        }
         let allowed = required | libc::RTF_DONE | libc::RTF_IFREF | libc::RTF_GLOBAL;
         if destination == Some(endpoint)
             && route_gateway == Some(gateway)
@@ -470,6 +520,43 @@ impl Network {
         run("/sbin/route", &command)?;
         self.lease.routes.push(args);
         self.save(store)
+    }
+    /// Let sockets bound to the physical interface reach these addresses while
+    /// the split defaults are installed: macOS finds no route for them
+    /// otherwise. The routes are scoped, so ordinary traffic to the same
+    /// addresses stays in the tunnel. Best effort: without them a probe fails.
+    pub fn add_probe_routes(
+        &mut self,
+        gateway: &Gateway,
+        addresses: impl Iterator<Item = IpAddr>,
+        store: &Store,
+    ) -> Result<()> {
+        for address in addresses.filter(IpAddr::is_ipv4) {
+            let args = probe_route(gateway, address);
+            // A route that is already there works, and if it is not in the lease
+            // it is not ours to delete. An unreadable table proves nothing, so
+            // add nothing then either.
+            if static_host_route(address, gateway, true).unwrap_or(true) {
+                continue;
+            }
+            // Recorded before it exists, so that a crash cannot leave it behind.
+            if !self.lease.routes.contains(&args) {
+                self.lease.routes.push(args.clone());
+                if let Err(e) = self.save(store) {
+                    self.lease.routes.pop();
+                    return Err(e);
+                }
+            }
+            let mut command = vec!["-n", "add"];
+            command.extend(args.iter().map(String::as_str));
+            let _ = run("/sbin/route", &command);
+            // route(8) also succeeds when the kernel refuses the route.
+            if !static_host_route(address, gateway, true).unwrap_or(true) {
+                self.lease.routes.retain(|route| route != &args);
+                self.save(store)?;
+            }
+        }
+        Ok(())
     }
     pub fn configure(
         &mut self,
@@ -632,6 +719,12 @@ impl Network {
         scutil(&format!("remove {}\nquit\n", self.dns_key()))?;
         let mut failed = vec![];
         for args in self.lease.routes.iter().rev() {
+            if args.first().map(String::as_str) == Some("-ifscope") {
+                if !remove_probe_route(args) {
+                    failed.push(args.clone());
+                }
+                continue;
+            }
             let host_gateway = if args.first().map(String::as_str) == Some("-host")
                 && !args.iter().any(|s| s == "-interface")
             {

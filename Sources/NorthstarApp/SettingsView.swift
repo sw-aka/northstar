@@ -3,7 +3,6 @@ import NorthstarCore
 
 struct SettingsView: View {
     @ObservedObject var model: AppModel
-    @State private var category = SettingsCategory.general
     // Keep drafts above the category switch so browsing settings never loses edits.
     @State private var dnsText = ""
     @State private var savedDNS = ""
@@ -11,18 +10,20 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("Settings category", selection: $category) {
+            PageHeader("Settings", subtitle: "Startup, connection and privacy.").formPageHeader()
+            Picker("Settings category", selection: $model.settingsCategory) {
                 ForEach(SettingsCategory.allCases) { category in
                     Text(category.rawValue).tag(category)
                 }
             }
             .studioSegmented().labelsHidden()
-            .frame(maxWidth: 360)
-            .padding(.horizontal, 24).padding(.top, 20).padding(.bottom, 8)
+            .frame(maxWidth: 360, alignment: .leading)
+            .frame(maxWidth: formContentWidth, alignment: .leading)
+            .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 8)
             .accessibilityIdentifier("settings-category")
 
             Form {
-                switch category {
+                switch model.settingsCategory {
                 case .general:
                     general
                 case .connection:
@@ -33,7 +34,7 @@ struct SettingsView: View {
                     TrustedNetworksView(model: model, networkName: $networkName)
                 }
             }
-            .settingsForm(contentWidth: 680).buttonStyle(.bordered)
+            .settingsForm().buttonStyle(.bordered)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onAppear { syncDNS() }
@@ -60,7 +61,7 @@ struct SettingsView: View {
             Section {
                 Toggle("Connect VPN", isOn: Binding(get: { model.status?.preferences?.autoConnectVpn == true }, set: {
                     model.perform(ServiceRequest("preferences", autoConnectVpn: $0))
-                })).disabled(model.busy || model.status?.loggedIn != true)
+                })).disabled(model.showsBusy || model.status?.loggedIn != true)
                 HStack(alignment: .center) {
                     Text("Auto-connect location")
                     Spacer(minLength: 16)
@@ -68,11 +69,11 @@ struct SettingsView: View {
                         model.status?.preferences?.autoConnectLocation?.selectionID ?? "last_country"
                     }, set: { model.setAutoConnectLocation($0) }), options: locationChoices(lastCountryFirst: true, current: model.status?.preferences?.autoConnectLocation), separatorAfter: 2)
                     .accessibilityIdentifier("auto-connect-location")
-                    .disabled(model.busy || model.status?.loggedIn != true || model.status?.preferences?.autoConnectLocation == nil)
+                    .disabled(model.showsBusy || model.status?.loggedIn != true || model.status?.preferences?.autoConnectLocation == nil)
                 }
                 Toggle("Enable Meshnet", isOn: Binding(get: { model.status?.preferences?.autoConnectMeshnet == true }, set: {
                     model.perform(ServiceRequest("preferences", autoConnectMeshnet: $0))
-                })).disabled(model.busy || model.status?.loggedIn != true)
+                })).disabled(model.showsBusy || model.status?.loggedIn != true)
                 if model.serviceNeedsUpdate { Button("Update Background Service…") { model.page = .account } }
             } header: { Text("When Northstar Starts") } footer: {
                 VStack(alignment: .leading, spacing: 6) {
@@ -83,10 +84,10 @@ struct SettingsView: View {
 
             Section {
                 Toggle(isOn: Binding(get: { model.notificationsEnabled }, set: { model.setNotificationsEnabled($0) })) {
-                    SettingsLabel("Connection notifications", detail: "When VPN or Meshnet connects or disconnects.")
+                    SettingsLabel("Connection notifications", detail: "When VPN or Meshnet connects or disconnects, a device sends files, or something fails.")
                 }
                 .disabled(model.notificationPermissionPending)
-                .accessibilityLabel("Connection notifications").accessibilityHint("When VPN or Meshnet connects or disconnects.")
+                .accessibilityLabel("Connection notifications").accessibilityHint("When VPN or Meshnet connects or disconnects, a device sends files, or something fails.")
                 .accessibilityIdentifier("connection-notifications")
             } header: { Text("Notifications") } footer: {
                 Text("macOS asks for notification permission when you enable this setting.")
@@ -106,7 +107,7 @@ struct SettingsView: View {
                     model.perform(ServiceRequest("preferences", quickConnectLocation: location))
                 }), options: locationChoices(lastCountryFirst: false, current: model.status?.preferences?.quickConnectLocation), separatorAfter: 2)
                 .accessibilityIdentifier("quick-connect-location")
-                .disabled(model.busy || !model.serviceAvailable || model.status?.loggedIn != true || model.status?.preferences?.quickConnectLocation == nil)
+                .disabled(model.showsBusy || !model.serviceAvailable || model.status?.loggedIn != true || model.status?.preferences?.quickConnectLocation == nil)
             }
         } header: { Text("Quick Connect") } footer: {
             Text("Used by Quick connect. Connections made from Locations use the country, city or server selected there.")
@@ -134,7 +135,7 @@ struct SettingsView: View {
     }
 }
 
-private enum SettingsCategory: String, CaseIterable, Identifiable {
+enum SettingsCategory: String, CaseIterable, Identifiable {
     case general = "General", connection = "Connection", privacy = "Privacy"
     var id: Self { self }
 }
@@ -147,7 +148,7 @@ struct SettingsLabel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title)
-            Text(detail).font(.callout).foregroundStyle(.secondary)
+            Text(detail).font(.callout).foregroundStyle(StudioTheme.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }.padding(.vertical, 3)
     }

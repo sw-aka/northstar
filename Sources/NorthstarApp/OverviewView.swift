@@ -35,12 +35,7 @@ struct OverviewView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .center) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Your connections").font(.system(size: 31, weight: .regular)).tracking(-0.6)
-                Text("VPN and Meshnet, in one place.").font(.callout).foregroundStyle(StudioTheme.secondary)
-            }
-            Spacer(minLength: 16)
+        PageHeader("Your connections", subtitle: "VPN and Meshnet, in one place.") {
             Button { model.page = .locations } label: {
                 Label("Find a location", systemImage: "magnifyingglass").font(.callout)
             }.secondaryAction().controlSize(.large)
@@ -56,7 +51,7 @@ struct OverviewView: View {
                         .foregroundStyle(StudioTheme.secondary)
                     Spacer(minLength: 12)
                     Label(model.updatingStatus ? "Updating" : model.connectionDisplayLabel, systemImage: model.confirmedVPNConnected || model.confirmedMeshRouting ? "circle.fill" : "circle")
-                        .font(.caption).foregroundStyle(model.confirmedVPNConnected || model.confirmedMeshRouting ? Color.green : StudioTheme.secondary)
+                        .font(.callout).foregroundStyle(model.confirmedVPNConnected || model.confirmedMeshRouting ? StudioTheme.success : StudioTheme.secondary)
                         .lineLimit(2).multilineTextAlignment(.trailing)
                 }
                 ZStack(alignment: .bottomTrailing) {
@@ -73,6 +68,8 @@ struct OverviewView: View {
                             .lineLimit(2).minimumScaleFactor(0.75)
                         connectionSummaryLabel.font(.caption).foregroundStyle(StudioTheme.secondary)
                             .fixedSize(horizontal: false, vertical: true)
+                            // Leaves room for the shield next to the longer message.
+                            .frame(maxWidth: showsBlocked ? 320 : .infinity, alignment: .leading)
                         Spacer(minLength: 0)
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -88,7 +85,7 @@ struct OverviewView: View {
                         HStack(spacing: 10) { connectionActions; Spacer(minLength: 6); detailsButton }
                     }
                 }.padding(.top, 22)
-                if model.status?.firewall?.mode == "strict" {
+                if model.status?.firewall?.mode == "strict" && !showsBlocked {
                     Text("Pausing leaves internet access blocked.").font(.caption).foregroundStyle(StudioTheme.secondary).padding(.top, 10)
                 }
             }.frame(height: (compact ? 350 : 280) + (model.status?.firewall?.mode == "strict" ? 24 : 0), alignment: .top)
@@ -100,10 +97,26 @@ struct OverviewView: View {
             LondonArchitecture().stroke(StudioTheme.illustration, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
                 .frame(width: 174, height: 133).opacity(0.8).accessibilityHidden(true)
         } else {
-            Image(systemName: model.meshRouteRequested ? "point.3.connected.trianglepath.dotted" : "globe.europe.africa")
+            Image(systemName: model.meshRouteRequested ? "point.3.connected.trianglepath.dotted" : showsBlocked ? "lock.shield" : globeSymbol)
                 .font(.system(size: 110, weight: .ultraLight)).foregroundStyle(StudioTheme.illustration)
                 .opacity(0.7).accessibilityHidden(true)
         }
+    }
+
+    /// The side of the globe that shows the destination.
+    private var globeSymbol: String {
+        switch showsDestination ? model.status?.countryCode ?? "" : "" {
+        case "": "globe"
+        case "US", "CA", "MX", "BR", "AR", "CL", "CO", "PE", "EC", "BO", "PY", "UY", "VE", "CR", "PA", "GT", "HN", "SV", "NI", "BZ",
+             "DO", "PR", "JM", "BS", "TT", "BM", "KY", "GL", "GY", "SR", "CU", "HT", "BB": "globe.americas"
+        case "JP", "KR", "TW", "HK", "MO", "CN", "SG", "MY", "TH", "VN", "KH", "LA", "MM", "PH", "ID", "BN", "AU", "NZ", "PG", "GU", "MN": "globe.asia.australia"
+        case "IN", "PK", "BD", "LK", "NP", "BT", "AF", "KZ", "UZ", "KG", "TJ", "TM": "globe.central.south.asia"
+        default: "globe.europe.africa"
+        }
+    }
+    /// The card must not look ready while the kill switch blocks the internet.
+    private var showsBlocked: Bool {
+        model.internetBlocked && !model.vpnActive && !model.meshRouteRequested && !model.updatingStatus && model.status?.loggedIn == true
     }
 
     // A destination identifies the current/last endpoint, not its protection
@@ -121,6 +134,7 @@ struct OverviewView: View {
         if !model.serviceAvailable { return "Welcome to Northstar" }
         if model.authenticationRequired { return "Sign in again" }
         if model.status?.loggedIn != true { return "Let’s get connected" }
+        if showsBlocked { return "Internet blocked" }
         if model.status?.vpn == "paused" { return "VPN paused" }
         if model.vpnActive { return model.status?.country ?? "Connecting" }
         return "Ready when you are"
@@ -131,6 +145,7 @@ struct OverviewView: View {
         if model.statusPending { return "Waiting for the service" }
         if model.meshRouteRequested { return "Through your Meshnet device" }
         if model.confirmedVPNConnected { return model.status?.country ?? "VPN" }
+        if showsBlocked { return "Kill switch on" }
         return model.status?.preferences?.quickConnectLocation?.label ?? "Quick connect"
     }
     @ViewBuilder private var connectionSummaryLabel: some View {
@@ -149,7 +164,7 @@ struct OverviewView: View {
         guard model.confirmedVPNConnected else { return model.connectionDetail }
         if let since = model.status?.connectedSince {
             let minutes = max(0, Int(date.timeIntervalSince1970 - Double(since)) / 60)
-            let duration = minutes == 0 ? "Just connected" : minutes < 60 ? "\(minutes) min connected" : "\(minutes / 60) hr \(minutes % 60) min connected"
+            let duration = minutes == 0 ? "Just connected" : minutes < 60 ? "\(minutes) min connected" : minutes < 1440 ? "\(minutes / 60) hr \(minutes % 60) min connected" : "\(minutes / 1440) \(minutes < 2880 ? "day" : "days") \(minutes / 60 % 24) hr connected"
             return "\(model.protocolLabel) · \(duration)"
         }
         return model.protocolLabel
@@ -161,23 +176,25 @@ struct OverviewView: View {
                 .primaryAction().controlSize(.large)
         } else {
             Button {
-                if model.meshRouteRequested { model.perform(ServiceRequest("mesh_route")) }
-                else { model.toggleVPN() }
+                model.toggleConnection()
             } label: {
-                Label(model.meshRouteRequested ? "Stop Routing" : model.status?.vpn == "paused" ? "Resume VPN" : model.vpnActive ? "Disconnect" : "Quick Connect",
+                Label(model.connectionActionTitle,
                       systemImage: model.meshRouteRequested || model.vpnActive ? "power" : "bolt.fill")
                     .padding(.horizontal, 6)
             }.primaryAction().controlSize(.large)
-                .disabled(model.busy || !model.serviceAvailable || model.status?.loggedIn != true)
-                .keyboardShortcut("k", modifiers: [.command]).accessibilityIdentifier("vpn-connect-toggle")
-            if model.status?.loggedIn == true {
+                .disabled(model.showsBusy || !model.serviceAvailable || model.status?.loggedIn != true)
+                .help("\(model.connectionActionTitle) (⌘K)").accessibilityIdentifier("vpn-connect-toggle")
+            if showsBlocked {
+                Button("Kill Switch…") { model.openSettings(.privacy) }
+                    .secondaryAction().controlSize(.large).accessibilityIdentifier("overview-kill-switch")
+            } else if model.status?.loggedIn == true {
                 ActionMenu("Pause", systemImage: "pause.fill", accessibilityLabel: "Pause VPN", actions:
                     [5, 15, 60].map { minutes in
                         MenuAction("pause-\(minutes)", title: "Pause for \(minutes) minutes") {
                             model.perform(ServiceRequest("pause", seconds: UInt64(minutes * 60)))
                         }
                     })
-                    .disabled(model.busy || !model.confirmedVPNConnected)
+                    .disabled(model.showsBusy || !model.confirmedVPNConnected)
                     .accessibilityLabel("Pause VPN")
             }
         }
@@ -195,38 +212,44 @@ struct OverviewView: View {
                     Label("Meshnet", systemImage: "point.3.connected.trianglepath.dotted").font(.headline).foregroundStyle(StudioTheme.secondary)
                     Spacer()
                     Toggle("Meshnet", isOn: Binding(get: { model.status?.meshRequested == true }, set: { model.perform(ServiceRequest("meshnet", enabled: $0)) }))
-                        .labelsHidden().toggleStyle(.switch).tint(.green)
-                        .disabled(model.busy || model.status?.loggedIn != true || !model.serviceAvailable)
+                        .labelsHidden().toggleStyle(.switch)
+                        .disabled(model.showsBusy || model.status?.loggedIn != true || !model.serviceAvailable)
                         .accessibilityLabel("Enable Meshnet").accessibilityIdentifier("overview-meshnet-toggle")
                 }
                 Text(meshSummary).font(.caption).foregroundStyle(StudioTheme.secondary).padding(.top, 14).padding(.bottom, 12)
                 if let peers = model.status?.peers, !peers.isEmpty {
-                    VStack(spacing: 12) {
-                        ForEach(Array(peers.prefix(3))) { peer in
-                            HStack(spacing: 12) {
-                                Image(systemName: meshDeviceSymbol(os: peer.os))
-                                    .foregroundStyle(StudioTheme.secondary).frame(width: 34, height: 34)
-                                    .background(StudioTheme.subtle, in: RoundedRectangle(cornerRadius: 10))
-                                    .accessibilityHidden(true)
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(peer.name).font(.callout).lineLimit(1).truncationMode(.middle).help(peer.name)
-                                    Text(model.updatingStatus ? "Updating…" : model.statusPending ? "Status unavailable" : model.confirmedMeshEnabled ? peer.connectionLabel : "Meshnet unavailable")
-                                        .font(.caption2).foregroundStyle(StudioTheme.secondary).lineLimit(1)
-                                }
-                                Spacer(minLength: 0)
-                                Circle().fill(model.confirmedMeshEnabled && peer.state == "connected" ? Color.green : StudioTheme.secondary)
-                                    .frame(width: 6, height: 6).accessibilityHidden(true)
-                            }.frame(height: 40)
-                        }
+                    ScrollView {
+                        VStack(spacing: 12) {
+                            ForEach(peers.connectedFirst) { peer in
+                                HStack(spacing: 12) {
+                                    Image(systemName: meshDeviceSymbol(os: peer.os))
+                                        .foregroundStyle(StudioTheme.secondary).frame(width: 34, height: 34)
+                                        .background(StudioTheme.subtle, in: RoundedRectangle(cornerRadius: 10))
+                                        .accessibilityHidden(true)
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(peer.name).font(.callout).lineLimit(1).truncationMode(.middle).help(peer.name)
+                                        Text(model.updatingStatus ? "Updating…" : model.statusPending ? "Status unavailable" : model.confirmedMeshEnabled ? peer.connectionLabel : "Meshnet unavailable")
+                                            .font(.caption2).foregroundStyle(StudioTheme.secondary).lineLimit(1)
+                                    }
+                                    Spacer(minLength: 0)
+                                    Circle().fill(model.confirmedMeshEnabled && peer.reachable ? StudioTheme.success : StudioTheme.secondary)
+                                        .frame(width: 6, height: 6).accessibilityHidden(true)
+                                }.frame(height: 40)
+                            }
+                        }.padding(.trailing, 14)
                     }
+                    // The scroll bar sits in the card's padding, clear of the status dots.
+                    .padding(.trailing, -14)
+                    .scrollBounceBehavior(.basedOnSize)
+                    .accessibilityIdentifier("overview-device-list")
                 } else {
                     VStack(alignment: .leading, spacing: 8) {
                         Image(systemName: "desktopcomputer.and.macbook").font(.system(size: 30, weight: .light)).foregroundStyle(StudioTheme.illustration)
                         Text(model.authenticationRequired ? "Your devices are saved. Sign in again to reconnect." : model.status?.meshRequested == true ? "Your linked devices will appear here." : "Turn on Meshnet to reach your devices.")
                             .font(.callout).foregroundStyle(StudioTheme.secondary).fixedSize(horizontal: false, vertical: true)
                     }.padding(.vertical, 15)
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 18)
                 Divider().overlay(StudioTheme.border)
                 Button { model.page = .meshnet } label: {
                     HStack { Text("Manage devices & permissions"); Spacer(minLength: 4); Image(systemName: "chevron.right").font(.caption) }
@@ -239,7 +262,7 @@ struct OverviewView: View {
         if model.updatingStatus { return "Updating devices…" }
         guard !model.statusPending else { return "Status unavailable" }
         guard model.confirmedMeshEnabled else { return model.meshDisplayLabel }
-        let count = model.status?.peers.filter { $0.state == "connected" }.count ?? 0
+        let count = model.status?.peers.filter(\.reachable).count ?? 0
         let total = model.status?.peers.count ?? 0
         if count != total || total > 3 { return "\(count) of \(total) devices connected" }
         return "\(count) \(count == 1 ? "device" : "devices") connected"
@@ -263,35 +286,45 @@ struct OverviewView: View {
             } else {
                 HStack(spacing: 16) {
                     ForEach(recent) { country in
-                        Button { model.connect(country.code) } label: {
-                            VStack(alignment: .leading, spacing: 9) {
-                                HStack {
-                                    Text(country.flag).font(.title3).accessibilityHidden(true)
-                                    Spacer()
-                                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(StudioTheme.secondary)
-                                }
-                                Text(country.name).font(.callout).fontWeight(.medium).lineLimit(1).minimumScaleFactor(0.8)
-                                Text(model.confirmedVPNConnected && model.status?.countryCode == country.code ? "Connected" : "Connect again")
-                                    .font(.caption2).foregroundStyle(StudioTheme.secondary)
-                            }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
-                                .background(StudioTheme.surface, in: RoundedRectangle(cornerRadius: 17))
-                                .overlay(RoundedRectangle(cornerRadius: 17).strokeBorder(StudioTheme.border))
-                                .contentShape(RoundedRectangle(cornerRadius: 17))
-                        }.buttonStyle(.plain).help("Connect to \(country.name)")
-                            .disabled(model.busy || !model.serviceAvailable || model.status?.loggedIn != true)
-                            .accessibilityLabel("Connect to \(country.name)").accessibilityIdentifier("overview-recent-\(country.code)")
+                        if model.confirmedVPNConnected && !model.meshRouteRequested && model.status?.countryCode == country.code {
+                            recentCard(country, connected: true)
+                                .accessibilityElement(children: .combine).accessibilityIdentifier("overview-recent-\(country.code)")
+                        } else {
+                            Button { model.connect(country.code) } label: { recentCard(country, connected: false) }
+                                .buttonStyle(.plain).help("Connect to \(country.name)")
+                                .disabled(model.showsBusy || !model.serviceAvailable || model.status?.loggedIn != true)
+                                .accessibilityLabel("Connect to \(country.name)").accessibilityIdentifier("overview-recent-\(country.code)")
+                        }
                     }
                 }
             }
         }
     }
 
+    private func recentCard(_ country: RecentCountry, connected: Bool) -> some View {
+        HStack(spacing: 12) {
+            Text(country.flag).font(.title2).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(country.name).font(.callout).fontWeight(.medium).lineLimit(1).minimumScaleFactor(0.8)
+                Text(connected ? "Connected" : "Connect").font(.callout)
+                    .foregroundStyle(connected ? StudioTheme.success : StudioTheme.accent)
+            }
+            Spacer(minLength: 0)
+        }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
+            .background(StudioTheme.surface, in: RoundedRectangle(cornerRadius: 17))
+            .overlay(RoundedRectangle(cornerRadius: 17).strokeBorder(StudioTheme.border))
+            .contentShape(RoundedRectangle(cornerRadius: 17))
+    }
+
     private var footer: some View {
         HStack(alignment: .top, spacing: 20) {
-            Label(model.status?.preferences?.autoConnectVpn == true ? "Auto-connect · \(model.status?.preferences?.autoConnectLocation?.label ?? "Last selected country")" : "Auto-connect off", systemImage: "power")
-                .font(.caption).foregroundStyle(StudioTheme.secondary)
+            Button { model.openSettings(.general) } label: {
+                Label(model.status?.preferences?.autoConnectVpn == true ? "Auto-connect · \(model.status?.preferences?.autoConnectLocation?.label ?? "Last selected country")" : "Auto-connect off", systemImage: "power")
+                    .font(.callout).foregroundStyle(StudioTheme.secondary)
+            }.buttonStyle(.plain).help("Change auto-connect in Settings").accessibilityIdentifier("overview-auto-connect")
             Spacer()
-            ProtectionStatusView(model: model)
+            Button { model.openSettings(.privacy) } label: { ProtectionStatusView(model: model) }
+                .buttonStyle(.plain).help("Change the kill switch in Settings").accessibilityIdentifier("overview-protection")
         }
     }
 
@@ -312,7 +345,7 @@ struct OverviewView: View {
                 }
                 Section("Protection") {
                     ProtectionStatusView(model: model)
-                    Button("Open Settings…") { showingDetails = false; model.page = .settings }
+                    Button("Kill Switch Settings…") { showingDetails = false; model.openSettings(.privacy) }
                 }
             }.formStyle(.grouped)
         }.frame(width: 520, height: 450)
