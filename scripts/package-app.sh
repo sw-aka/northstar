@@ -19,6 +19,10 @@ case "$NORTHSTAR_VERSION" in
     *) BUNDLE_VERSION=$NORTHSTAR_VERSION ;;
 esac
 export NORTHSTAR_VERSION
+if [ -n "${NORTHSTAR_RELEASE_REPOSITORY:-}" ]; then
+    printf '%s\n' "$NORTHSTAR_RELEASE_REPOSITORY" | grep -Eqx '[A-Za-z0-9-]+/[A-Za-z0-9._-]+' ||
+        { echo "Invalid NORTHSTAR_RELEASE_REPOSITORY: $NORTHSTAR_RELEASE_REPOSITORY" >&2; exit 2; }
+fi
 # The command-line tool has no bundle, so its version is an Info.plist embedded
 # in the executable. Package.swift links the file NORTHSTAR_CLI_INFO_PLIST names;
 # a path per version makes SwiftPM relink when the version changes.
@@ -57,6 +61,11 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Library/
 cp App/Info.plist "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $NORTHSTAR_VERSION" \
     -c "Set :CFBundleVersion $BUNDLE_VERSION" "$APP/Contents/Info.plist"
+# The GitHub repository this build updates itself from, as OWNER/NAME. Builds
+# without one do not look for updates.
+if [ -n "${NORTHSTAR_RELEASE_REPOSITORY:-}" ]; then
+    /usr/libexec/PlistBuddy -c "Add :NorthstarReleaseRepository string $NORTHSTAR_RELEASE_REPOSITORY" "$APP/Contents/Info.plist"
+fi
 cp App/dev.northstar.login.plist "$APP/Contents/Library/LaunchAgents/"
 cp "$BIN/NorthstarLogin" "$APP/Contents/MacOS/NorthstarLogin"
 cp "$BIN/Northstar" "$APP/Contents/MacOS/Northstar"
@@ -75,7 +84,7 @@ mkdir -p "$APP/Contents/Resources/Licenses/northstar-transport"
 cp Vendor/northstar-transport/LICENSE Vendor/northstar-transport/README.md \
     "$APP/Contents/Resources/Licenses/northstar-transport/"
 ditto "$BIN/Northstar_NorthstarApp.bundle" "$APP/Contents/Resources/Northstar_NorthstarApp.bundle"
-cp scripts/install-service.sh scripts/uninstall-service.sh scripts/install-pf.sh scripts/recover-pf.sh LICENSE NOTICE "$APP/Contents/Resources/"
+cp scripts/install-service.sh scripts/install-update.sh scripts/signing-certificate.sha1 scripts/uninstall-service.sh scripts/install-pf.sh scripts/recover-pf.sh LICENSE NOTICE "$APP/Contents/Resources/"
 if [ -f .build/Northstar.icns ]; then cp .build/Northstar.icns "$APP/Contents/Resources/Northstar.icns"; fi
 chmod 755 "$APP/Contents/MacOS/Northstar" "$APP/Contents/Resources/northstar" "$APP/Contents/Resources/northstard"
 # Signed with NORTHSTAR_SIGN_IDENTITY when it is set, otherwise ad-hoc.

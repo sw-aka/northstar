@@ -75,6 +75,7 @@ jobs:
       - name: Build
         env:
           NORTHSTAR_VERSION: ${{ needs.version.outputs.version }}
+          NORTHSTAR_RELEASE_REPOSITORY: ${{ github.repository }}
         run: |
           set -eu
           sh scripts/package-app.sh release

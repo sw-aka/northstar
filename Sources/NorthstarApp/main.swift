@@ -17,7 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var waitingFiles = 0
     enum StatusMenuEntry: Int {
         case vpnStatus = 100, routeStatus, stopRouting, resume, quickConnect
-        case disconnect, recentCountries, meshnet, files, account, pause, problem
+        case disconnect, recentCountries, meshnet, files, account, pause, problem, update
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -61,6 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             await model.startService()
             serviceStartupFinished = true
             startPolling()
+            model.updates.start()
             #if NORTHSTAR_TEST_HOOKS
             await runLifecycleTestHooks()
             #endif
@@ -122,7 +123,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // The new version is installed and its service already runs: only the app ends.
+        if model.updates.relaunching { return .terminateNow }
         guard terminationTask == nil else { return .terminateLater }
+        // The installer finishes or rolls back without the app, so a logout need not wait.
+        if model.updates.phase == .installing { return systemIsEndingSession ? .terminateNow : .terminateCancel }
         var unblock = false
         if !systemIsEndingSession {
             if model.staysBlockedAfterQuit {
@@ -199,7 +204,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let appEntry = NSMenuItem(title: "Northstar", action: nil, keyEquivalent: ""); main.addItem(appEntry)
         let appMenu = NSMenu(title: "Northstar"); appEntry.submenu = appMenu
         let about = NSMenuItem(title: "About Northstar", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
-        about.target = NSApp; appMenu.addItem(about); appMenu.addItem(.separator())
+        about.target = NSApp; appMenu.addItem(about)
+        let update = NSMenuItem(title: "Check for Updates…", action: #selector(showUpdate), keyEquivalent: "")
+        update.target = self; appMenu.addItem(update); appMenu.addItem(.separator())
         let settings = NSMenuItem(title: "Settings…", action: #selector(settings), keyEquivalent: ",")
         settings.target = self; appMenu.addItem(settings); appMenu.addItem(.separator())
         let servicesEntry = NSMenuItem(title: "Services", action: nil, keyEquivalent: "")
@@ -273,6 +280,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             item.state = item.representedObject as? String == model.page.rawValue ? .on : .off
             return pageCanChange
         case #selector(settings): return pageCanChange
+        case #selector(showUpdate): return pageCanChange && model.updates.supported
         case #selector(toggleSidebar):
             item.title = model.sidebarVisibility == .detailOnly ? "Show Sidebar" : "Hide Sidebar"
             return pageCanChange
@@ -346,6 +354,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc func files() { model.page = .files; showWindow() }
     @objc func settings() { model.page = .settings; showWindow() }
     @objc func account() { model.page = .account; showWindow() }
+    @objc func showUpdate() { model.showUpdate() }
     @objc func quit() { NSApp.terminate(nil) }
     func menuNeedsUpdate(_ menu: NSMenu) {
         if statusMenuIsOpen { refreshMenuState() }
@@ -371,6 +380,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         menu.autoenablesItems = false
         add("Open Northstar", #selector(showWindow), key: "o")
         add("", #selector(showWindow), tag: .problem)
+        add("", #selector(showUpdate), tag: .update)
         menu.addItem(.separator())
         add("", nil, enabled: false, tag: .vpnStatus)
         // Keep item identities stable while a native menu is tracking. Fresh
@@ -415,6 +425,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let state = model.confirmedVPNConnected ? "Connected · \(model.status?.country ?? "VPN")" : model.vpnDisplayLabel
         let problem = model.visibleError?.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
         update(.problem, title: "⚠︎ " + (problem.count > 70 ? problem.prefix(70) + "…" : problem), hidden: problem.isEmpty)
+        update(.update, title: "Update to Northstar \(model.updates.offered?.version.description ?? "")…",
+               enabled: !model.stopping, hidden: model.updates.offered == nil)
         update(.vpnStatus, title: "VPN: \(state)", enabled: false)
         update(.routeStatus, title: model.meshRouteDisplayLabel, enabled: false, hidden: !model.meshRouteRequested)
         update(.stopRouting, enabled: canConnect && model.meshRouteRequested, hidden: !model.meshRouteRequested)

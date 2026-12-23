@@ -84,14 +84,16 @@ struct SettingsView: View {
 
             Section {
                 Toggle(isOn: Binding(get: { model.notificationsEnabled }, set: { model.setNotificationsEnabled($0) })) {
-                    SettingsLabel("Connection notifications", detail: "When VPN or Meshnet connects or disconnects, a device sends files, or something fails.")
+                    SettingsLabel("Connection notifications", detail: "When VPN or Meshnet connects or disconnects, a device sends files, an update is available, or something fails.")
                 }
                 .disabled(model.notificationPermissionPending)
-                .accessibilityLabel("Connection notifications").accessibilityHint("When VPN or Meshnet connects or disconnects, a device sends files, or something fails.")
+                .accessibilityLabel("Connection notifications").accessibilityHint("When VPN or Meshnet connects or disconnects, a device sends files, an update is available, or something fails.")
                 .accessibilityIdentifier("connection-notifications")
             } header: { Text("Notifications") } footer: {
                 Text("macOS asks for notification permission when you enable this setting.")
             }
+
+            UpdateSettings(updates: model.updates)
         }
     }
 

@@ -53,6 +53,8 @@ final class AppModel: ObservableObject {
     @Published var notificationPermissionPending = false
     private let notifications = ConnectionNotifications()
     let transfers = TransfersModel()
+    let updates = UpdateModel()
+    init() { updates.app = self }
     /// The service holds an accepted sign-in until the user allows a new Meshnet device.
     @Published var confirmingMeshSetup = false
     func setUpMeshAgain() { perform(ServiceRequest("login_reset_meshnet")) }
@@ -361,6 +363,14 @@ final class AppModel: ObservableObject {
         guard notificationsEnabled && !(windowVisible && page == .files && NSApp.isActive) else { return }
         notifications.filesWaiting { [weak self] in self?.page = .files; self?.onShowWindow?() }
     }
+    func notifyUpdate(_ release: AppRelease) {
+        // Once per version, and only when the window cannot show it.
+        let key = "updateNotifiedVersion", version = release.version.description
+        guard notificationsEnabled && !windowVisible && UserDefaults.standard.string(forKey: key) != version else { return }
+        UserDefaults.standard.set(version, forKey: key)
+        notifications.updateAvailable(version) { [weak self] in self?.showUpdate() }
+    }
+    func showUpdate() { onShowWindow?(); updates.open() }
     var onShowWindow: (() -> Void)?
     var connectionActionTitle: String {
         meshRouteRequested ? "Stop Routing" : status?.vpn == "paused" ? "Resume VPN" : vpnActive ? "Disconnect" : "Quick Connect"

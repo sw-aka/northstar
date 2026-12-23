@@ -23,6 +23,7 @@ struct ContentView: View {
                     }.padding(.horizontal, 11)
                 }.frame(minHeight: 0, maxHeight: .infinity)
                 VStack(alignment: .leading, spacing: 12) {
+                    UpdateReminder(updates: model.updates)
                     if (model.statusPending && !model.updatingStatus) || (!model.serviceAvailable && !model.starting) {
                         Label(model.statusPending ? "Waiting for service" : "Setup needed", systemImage: "exclamationmark.circle")
                             .font(.caption).foregroundStyle(StudioTheme.secondary)
@@ -112,6 +113,7 @@ struct ContentView: View {
         .background(StudioTheme.background)
         .foregroundStyle(StudioTheme.text).tint(StudioTheme.accent)
         .controlSize(.regular).disabled(model.stopping)
+        .modifier(UpdateSheetPresenter(model: model, updates: model.updates))
     }
 
     private var startingView: some View {

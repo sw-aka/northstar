@@ -107,7 +107,7 @@ If a server does not answer within about 20 seconds (30 with OpenVPN, 60 with po
 Northstar is experimental and is **not a claim of complete NordVPN feature parity**.
 
 - **Tested in a virtual machine only.** Runtime checks ran in a macOS 27 virtual machine. No macOS 15 runtime, physical MacBook lid sleep or broad real-network testing has been done.
-- **Not notarized.** Releases are signed with the project's own self-signed certificate, and builds you make yourself are ad-hoc signed. There is no Developer ID signature, notarization or automatic update feed, so Gatekeeper blocks a downloaded copy until you allow it.
+- **Not notarized.** Releases are signed with the project's own self-signed certificate, and builds you make yourself are ad-hoc signed. There is no Developer ID signature or notarization, so Gatekeeper blocks a copy you download yourself until you allow it.
 - **Not tested on real devices.** These are included, but have never been tried with a second real device:
   - direct Meshnet connections (Northstar goes back to Nord's relay when one does not work)
   - routing your internet through another device
@@ -153,7 +153,13 @@ sudo sh /Applications/Northstar.app/Contents/Resources/install-service.sh "$(id 
 
 The installer adds the root networking service, the `northstar` command, OpenVPN, the transfer helper and Northstar's PF hooks. It preserves unrelated PF rules and refuses custom PF configurations it cannot extend safely.
 
-To upgrade, quit the old Northstar, replace the complete app bundle, then choose **Account > Update background service** (or run the installer command again). Updating only the app leaves the old service and CLI in place. Account state, Meshnet identity and preferences are preserved.
+### Updates
+
+Northstar looks for a new public release on GitHub once a day. When there is one, the sidebar and the menu bar menu show it; nothing is downloaded until you choose **Install Update**, and installing needs an administrator password. **Settings > General > Updates** turns the daily check off, and **Northstar > Check for Updates…** checks at any time.
+
+Before installing, Northstar checks that the download is signed with the certificate in `scripts/signing-certificate.sha1` and is newer than the installed version. It then replaces the app and the background service and reopens. The VPN and Meshnet disconnect for a moment and come back; without the kill switch, your traffic does not use the VPN during that time. If installing fails, the previous version is put back. This needs Northstar in the Applications folder. A copy you build yourself does not look for updates. Versions up to 2.0.0 do not have it and are upgraded by hand.
+
+To upgrade by hand, quit the old Northstar, replace the complete app bundle, then choose **Account > Update background service** (or run the installer command again). Updating only the app leaves the old service and CLI in place. Account state, Meshnet identity and preferences are preserved.
 
 The official NordVPN app can stay installed and signed in. Avoid connecting both at once: Northstar rejects conflicting routes.
 

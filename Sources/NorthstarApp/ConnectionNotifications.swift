@@ -7,9 +7,15 @@ final class ConnectionNotifications: NSObject, UNUserNotificationCenterDelegate 
     private lazy var center = UNUserNotificationCenter.current()
     private var openFiles: (() -> Void)?
     private static let filesID = "northstar-files"
+    private var openUpdate: (() -> Void)?
+    private static let updateID = "northstar-update"
     func filesWaiting(open: @escaping () -> Void) {
         center.delegate = self; openFiles = open
         post("Files are waiting", "A Meshnet device wants to send you files. Open Northstar to save or decline them.", id: Self.filesID)
+    }
+    func updateAvailable(_ version: String, open: @escaping () -> Void) {
+        center.delegate = self; openUpdate = open
+        post("Update available", "Northstar \(version) is ready to download.", id: Self.updateID)
     }
     func problem(_ message: String) {
         center.delegate = self
@@ -17,7 +23,7 @@ final class ConnectionNotifications: NSObject, UNUserNotificationCenterDelegate 
     }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let id = response.notification.request.identifier
-        await MainActor.run { if id == Self.filesID { openFiles?() } }
+        await MainActor.run { if id == Self.filesID { openFiles?() } else if id == Self.updateID { openUpdate?() } }
     }
     func requestPermission() async throws -> Bool {
         center.delegate = self
