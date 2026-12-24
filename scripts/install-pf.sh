@@ -8,7 +8,8 @@ CONFIG=/etc/pf.conf
 BACKUP=/etc/pf.conf.northstar-before
 [ -f "$CONFIG" ] && [ ! -L "$CONFIG" ] || { echo 'The PF configuration is not a regular file.' >&2; exit 1; }
 WORK=$(/usr/bin/mktemp -d /private/tmp/northstar-pf.XXXXXX)
-trap '/bin/rm -rf "$WORK"' EXIT HUP INT TERM
+NEW=
+trap '/bin/rm -rf "$WORK" ${NEW:+"$NEW"}' EXIT HUP INT TERM
 
 # A known configuration is intentional. Reloading an arbitrary PF root ruleset
 # could remove dynamically attached system/third-party rules. Leave it untouched
@@ -127,9 +128,12 @@ if ! /usr/bin/cmp -s "$WORK/pf.conf" "$CONFIG"; then
     /usr/sbin/chown root:wheel "$WORK/pf.conf"
     /bin/chmod 644 "$WORK/pf.conf"
     # Same filesystem is not guaranteed for temporary files, so install into a
-    # root-owned sibling before the final atomic rename.
-    /usr/bin/install -o root -g wheel -m 644 "$WORK/pf.conf" /etc/pf.conf.northstar-new
-    /bin/mv /etc/pf.conf.northstar-new "$CONFIG"
+    # root-owned sibling before the final atomic rename. Its name is unique: the
+    # running service may restore the hooks during an installation.
+    NEW=$(/usr/bin/mktemp /etc/pf.conf.northstar-new.XXXXXX)
+    /usr/bin/install -o root -g wheel -m 644 "$WORK/pf.conf" "$NEW"
+    /bin/mv "$NEW" "$CONFIG"
+    NEW=
 fi
 
 # Recheck immediately before a filter-only root transaction. In particular do

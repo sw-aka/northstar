@@ -151,7 +151,7 @@ Copy `dist/Northstar.app` to `/Applications/Northstar.app`, open it, and choose 
 sudo sh /Applications/Northstar.app/Contents/Resources/install-service.sh "$(id -u)"
 ```
 
-The installer adds the root networking service, the `northstar` command, OpenVPN, the transfer helper and Northstar's PF hooks. It preserves unrelated PF rules and refuses custom PF configurations it cannot extend safely.
+The installer adds the root networking service, the `northstar` command, OpenVPN, the transfer helper and Northstar's PF hooks. It preserves unrelated PF rules and refuses custom PF configurations it cannot extend safely. A macOS update can remove these hooks; the service restores them when it next needs them, under the same conditions.
 
 ### Updates
 
@@ -159,7 +159,7 @@ Northstar looks for a new public release on GitHub once a day. When there is one
 
 Before installing, Northstar checks that the download is signed with the certificate in `scripts/signing-certificate.sha1` and is newer than the installed version. It then replaces the app and the background service and reopens. The VPN and Meshnet disconnect for a moment and come back; without the kill switch, your traffic does not use the VPN during that time. If installing fails, the previous version is put back. This needs Northstar in the Applications folder. A copy you build yourself does not look for updates. Versions up to 2.0.0 do not have it and are upgraded by hand.
 
-To upgrade by hand, quit the old Northstar, replace the complete app bundle, then choose **Account > Update background service** (or run the installer command again). Updating only the app leaves the old service and CLI in place. Account state, Meshnet identity and preferences are preserved.
+To upgrade by hand, quit the old Northstar, replace the complete app bundle, then choose **Settings > General > Update Background Service** (or run the installer command again). Updating only the app leaves the old service and CLI in place. Account state, Meshnet identity and preferences are preserved.
 
 The official NordVPN app can stay installed and signed in. Avoid connecting both at once: Northstar rejects conflicting routes.
 

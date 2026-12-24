@@ -9,6 +9,14 @@ public struct ClientError: Error, LocalizedError, Sendable {
 
 public struct ServiceStatus: Codable, Sendable, Equatable {
     public static let signInAgainMessage = "Your Nord sign-in has expired or been revoked. Sign in again in Account to resume VPN and Meshnet."
+    /// Whether an error message tells the user to reinstall the service, so the
+    /// app can offer that beside it. Older services said "update" about their hooks.
+    public static func asksForReinstall(_ message: String) -> Bool {
+        let text = message.lowercased()
+        return text.contains("reinstall") && text.contains("background service")
+            || text.contains("could not install the background service")
+            || text.contains("firewall hook is not installed") || text.contains("hook is missing or bypassed")
+    }
     public var version: String
     public var source: String
     public var authRequired: Bool?

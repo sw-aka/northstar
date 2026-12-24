@@ -587,6 +587,8 @@ pub struct Engine {
     firewall: Firewall,
     traffic: TrafficCounter,
     last_firewall_check: Instant,
+    firewall_problems: Problems,
+    hosting_problems: Problems,
     transfers: crate::transfer::TransferHost,
     last_transfer_refresh: Instant,
     file_peers: Vec<crate::mesh::MeshDevice>,
@@ -616,6 +618,24 @@ pub struct Engine {
     manual_vpn: bool,
     last_exit_check: Instant,
     advertised_hosting: Option<bool>,
+}
+/// Messages about one part that failed. Once it works again, `Engine::error`
+/// must not keep showing one of them.
+#[derive(Default)]
+struct Problems(HashSet<String>);
+impl Problems {
+    fn record<T>(&mut self, result: Result<T>) -> Result<T> {
+        if let Err(error) = &result {
+            self.0.insert(error.to_string());
+        }
+        result
+    }
+    fn solve(&mut self, shown: &mut Option<String>) {
+        if shown.as_ref().is_some_and(|shown| self.0.contains(shown)) {
+            *shown = None;
+        }
+        self.0.clear();
+    }
 }
 impl Engine {
     pub fn new(store: Store, owner: u32) -> Result<Self> {
@@ -666,6 +686,8 @@ impl Engine {
             tunnel_probe_failures: 0,
             last_network_check: Instant::now(),
             gateway: None,
+            firewall_problems: Problems(initial_error.iter().cloned().collect()),
+            hosting_problems: Problems::default(),
             error: initial_error,
             firewall,
             traffic: TrafficCounter::default(),
@@ -908,6 +930,10 @@ impl Engine {
         }
     }
     fn sync_firewall(&mut self) -> Result<()> {
+        let result = self.update_firewall();
+        self.firewall_problems.record(result)
+    }
+    fn update_firewall(&mut self) -> Result<()> {
         let mut policy = Self::base_policy(&self.saved);
         if self.suppress_auto_vpn()
             && self.saved.mesh_exit_peer.is_none()
@@ -1018,7 +1044,8 @@ impl Engine {
         if changed || publish {
             self.sync_firewall()?;
             if self.firewall.status().active {
-                self.firewall.verify()?;
+                let verified = self.firewall.verify();
+                self.firewall_problems.record(verified)?;
             }
             if let Some(broker) = self.mesh.transport.as_mut() {
                 broker.publish();
@@ -1812,6 +1839,10 @@ impl Engine {
         })
     }
     fn sync_hosting(&mut self) -> Result<()> {
+        let result = self.update_hosting();
+        self.hosting_problems.record(result)
+    }
+    fn update_hosting(&mut self) -> Result<()> {
         if !self.saved.mesh_hosting {
             return Ok(());
         }
@@ -2862,19 +2893,30 @@ impl Engine {
                     .or(self.vpn.interface.as_deref()),
             );
             if self.host.active() {
-                if let Err(e) = self.host.verify() {
+                let verified = self.host.verify();
+                if let Err(e) = self.hosting_problems.record(verified) {
                     self.account_error(&e);
                     let _ = self.mask_host_grants();
                     self.suspend_mesh();
                     return;
                 }
             }
-            if let Err(e) = self.sync_firewall().and_then(|_| self.firewall.verify()) {
+            // Solve only here: during a request, `handle` holds the shown error.
+            if self.host.active() || !self.saved.mesh_hosting {
+                self.hosting_problems.solve(&mut self.error);
+            }
+            let checked = self.sync_firewall().and_then(|_| self.firewall.verify());
+            if let Err(e) = self.firewall_problems.record(checked) {
                 self.account_error(&e);
                 self.suspend_vpn();
                 self.suspend_mesh();
+                // Block direct traffic again now, not at the next check.
+                if let Err(e) = self.sync_firewall() {
+                    self.account_error(&e);
+                }
                 return;
             }
+            self.firewall_problems.solve(&mut self.error);
         }
         if self.held_sign_in.as_ref().is_some_and(HeldSignIn::expired) {
             self.held_sign_in = None;

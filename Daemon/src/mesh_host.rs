@@ -348,7 +348,7 @@ pub fn validate_hooks(filter: &str, translation: &str) -> Result<()> {
         first,
         Some("anchor \"dev.northstar.host\" all" | "anchor \"dev.northstar.host\"")
     ) {
-        bail!("Northstar's Meshnet hosting filter hook is missing or bypassed; update the service");
+        bail!("Northstar's Meshnet hosting filter hook is missing or bypassed; reinstall its background service");
     }
     let first_nat = translation.lines().map(str::trim).find(|line| {
         line.starts_with("nat-anchor ")
@@ -360,7 +360,7 @@ pub fn validate_hooks(filter: &str, translation: &str) -> Result<()> {
         first_nat,
         Some("nat-anchor \"dev.northstar.host\" all" | "nat-anchor \"dev.northstar.host\"")
     ) {
-        bail!("Northstar's Meshnet hosting NAT hook is missing or bypassed; update the service");
+        bail!("Northstar's Meshnet hosting NAT hook is missing or bypassed; reinstall its background service");
     }
     Ok(())
 }
@@ -463,6 +463,9 @@ impl MeshHost {
         self.running = false;
         self.expected_rules = None;
         self.local_snapshot = None;
+        if validate_hooks(&pf(&["-sr"], None)?, &pf(&["-sn"], None)?).is_err() {
+            crate::firewall::restore_hooks()?;
+        }
         preflight()?;
         let local_snapshot = local_addresses()?;
         if local_networks()? != policy.lan_networks {

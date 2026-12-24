@@ -39,7 +39,7 @@ impl TransferHost {
         }
         for path in std::path::Path::new(HELPER).ancestors() {
             let m = fs::symlink_metadata(path)
-                .context("Install or update Northstar's file transfer helper from Account")?;
+                .context("Install or update Northstar's file transfer helper in Settings")?;
             if m.file_type().is_symlink() || m.uid() != 0 || m.mode() & 0o022 != 0 {
                 bail!("The installed transfer helper path is not protected");
             }

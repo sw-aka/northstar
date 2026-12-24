@@ -53,22 +53,7 @@ struct ContentView: View {
             .toolbar(removing: .sidebarToggle)
         } detail: {
             VStack(spacing: 0) {
-                if model.statusPending && !model.updatingStatus {
-                    statusBanner("Waiting for the background service. Connection and protection status are unavailable.", systemImage: "clock")
-                }
-                if model.authenticationRequired {
-                    HStack(spacing: 12) {
-                        Image(systemName: "person.crop.circle.badge.exclamationmark")
-                        Text("Your Nord sign-in has expired or been revoked.")
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 0)
-                        if model.page != .account {
-                            Button("Sign In Again…") { model.page = .account }
-                                .buttonStyle(.bordered).accessibilityIdentifier("reauthenticate")
-                        }
-                    }.font(.callout).padding().background(Color.orange.opacity(0.1))
-                }
-                if let error = model.visibleError { statusBanner(error, systemImage: "exclamationmark.triangle", dismiss: true) }
+                banners
                 ZStack {
                     if model.starting {
                         startingView
@@ -86,11 +71,12 @@ struct ContentView: View {
                     .animation(.easeOut(duration: 0.25), value: model.starting)
             }
             .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
+            .ignoresSafeArea(.container, edges: bannerInToolbar ? .top : [])
             .background(StudioTheme.background)
             .navigationTitle("")
             .toolbarBackground(StudioTheme.background, for: .windowToolbar)
             // Only Overview scrolls under the toolbar. Elsewhere a page header sits below it.
-            .toolbarBackground(model.page == .vpn ? .visible : .hidden, for: .windowToolbar)
+            .toolbarBackground(model.page == .vpn && !bannerInToolbar ? .visible : .hidden, for: .windowToolbar)
             .toolbar {
                 if #available(macOS 26, *) {
                     ToolbarItem(placement: .status) { activityIndicator }
@@ -146,7 +132,7 @@ struct ContentView: View {
 
     private var activityIndicator: some View {
         ZStack {
-            if model.updatingStatus { ProgressView().controlSize(.small).accessibilityLabel("Working") }
+            if model.updatingStatus && !bannerInToolbar { ProgressView().controlSize(.small).accessibilityLabel("Working") }
         }.frame(width: 20, height: 20)
     }
 
@@ -173,15 +159,50 @@ struct ContentView: View {
             .accessibilityIdentifier("navigation-\(page)")
     }
 
-    private func statusBanner(_ text: String, systemImage: String, dismiss: Bool = false) -> some View {
-        HStack(alignment: .top) {
-            Label(text, systemImage: systemImage).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
-            if dismiss {
+    private var serviceNotResponding: Bool { model.statusPending && !model.updatingStatus }
+    /// Messages share the toolbar's row with the sidebar button, except where the search field needs it.
+    private var bannerInToolbar: Bool {
+        model.page != .locations && (serviceNotResponding || model.authenticationRequired || model.visibleError != nil)
+    }
+    @ViewBuilder private var banners: some View {
+        if serviceNotResponding {
+            banner("Waiting for the background service. Connection and protection status are unavailable.", systemImage: "clock") {}
+        }
+        if model.authenticationRequired {
+            banner("Your Nord sign-in has expired or been revoked.", systemImage: "person.crop.circle.badge.exclamationmark") {
+                if model.page != .account {
+                    Button("Sign In Again…") { model.page = .account }
+                        .buttonStyle(.bordered).accessibilityIdentifier("reauthenticate")
+                }
+            }
+        }
+        if let error = model.visibleError {
+            banner(error, systemImage: "exclamationmark.triangle") {
+                if model.serviceAvailable && ServiceStatus.asksForReinstall(error) { ReinstallServiceButton(model: model).buttonStyle(.bordered) }
                 Button { model.dismissError() } label: { Image(systemName: "xmark") }
                     .buttonStyle(.borderless).help("Dismiss message").accessibilityLabel("Dismiss message")
             }
-        }.font(.callout).padding().background(Color.orange.opacity(0.1))
+        }
+    }
+    private func banner(_ text: String, systemImage: String, @ViewBuilder actions: () -> some View) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Label {
+                Text(text).fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                // Replaces the toolbar's activity indicator, which has no room beside a message.
+                if model.updatingStatus && bannerInToolbar {
+                    ProgressView().controlSize(.mini).accessibilityLabel("Working")
+                } else { Image(systemName: systemImage) }
+            }
+            Spacer(minLength: 8)
+            actions()
+        }
+        .font(.callout).padding(.horizontal).padding(.vertical, 10)
+        // Clears the sidebar button, and the window buttons while the sidebar is hidden.
+        .padding(.leading, !bannerInToolbar ? 0 : model.sidebarVisibility == .detailOnly ? 124 : 36)
+        .frame(minHeight: 52)
+        // Without this, each message would also tint the rows above it.
+        .background(Color.orange.opacity(0.1), ignoresSafeAreaEdges: [])
     }
 }
 
@@ -189,19 +210,9 @@ struct AccountView: View {
     @ObservedObject var model: AppModel
     @State private var token = ""
     @State private var confirmingLogout = false
-    private var serviceState: (title: String, icon: String) {
-        if model.statusPending {
-            return model.updatingStatus
-                ? ("Checking status", "clock")
-                : ("Not responding", "exclamationmark.circle")
-        }
-        return model.serviceAvailable
-            ? ("Running", "checkmark.circle.fill")
-            : ("Unavailable", "exclamationmark.circle")
-    }
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader("Account", subtitle: needsSetup ? "Two steps to get Northstar ready." : "Your Nord sign-in and the background service.").formPageHeader()
+            PageHeader("Account", subtitle: needsSetup ? "Two steps to get Northstar ready." : "Your Nord sign-in.").formPageHeader()
             page
         }
     }
@@ -271,26 +282,6 @@ struct AccountView: View {
                 }
             } footer: {
                 Text(model.status?.loggedIn == true ? "Northstar has its own Meshnet device identity." : "You create the token on Nord’s website, so your password stays with Nord.")
-            }
-            Section {
-                LabeledContent {
-                    Label(serviceState.title, systemImage: serviceState.icon)
-                        .foregroundStyle(model.serviceAvailable && !model.statusPending ? StudioTheme.success : StudioTheme.secondary)
-                } label: { Text("Background service") }
-                if !model.serviceAvailable || model.serviceNeedsUpdate {
-                    Button(!model.serviceAvailable ? "Install Background Service…" : "Update Background Service…") { model.installService() }
-                        .primaryAction().disabled(model.showsBusy)
-                } else {
-                    DisclosureGroup("Service details") {
-                        LabeledContent("Version", value: model.status?.version ?? "Unknown")
-                        LabeledContent("Troubleshooting") {
-                            Button("Reinstall Service…") { model.installService() }
-                                .disabled(model.showsBusy)
-                        }
-                    }
-                }
-            } header: { Text("Service") } footer: {
-                Text(model.serviceAvailable ? "The app and command line share one background service." : "macOS will ask for administrator permission to install the networking service.")
             }
     }
     private var tokenEntry: some View {

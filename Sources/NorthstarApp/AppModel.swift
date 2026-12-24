@@ -197,6 +197,13 @@ final class AppModel: ObservableObject {
         if status?.authRequired == true && result.authRequired != true && result.loggedIn && error == ServiceStatus.signInAgainMessage {
             error = nil
         }
+        // The service repaired its firewall, so a failed request's message about it is outdated.
+        let repaired = status?.firewall?.error != nil && result.firewall?.error == nil
+            || status?.meshRouting?.hosting != true && result.meshRouting?.hosting == true
+        if repaired {
+            if let shown = error, ServiceStatus.asksForReinstall(shown) { error = nil }
+            serviceRepairs += 1
+        }
         if becameAvailable { serviceAvailable = true }
         if starting { starting = false }
         if statusPending { statusPending = false }
@@ -209,6 +216,8 @@ final class AppModel: ObservableObject {
         if wasPending || becameAvailable { onStatusChange?() }
         transfers.updateMeshAvailability(result.meshEnabled)
     }
+    /// Counts recoveries, so a page can load again what the problem prevented.
+    @Published private(set) var serviceRepairs = 0
     var onStatusChange: (() -> Void)?
     var serviceNeedsUpdate: Bool {
         guard let installed = status?.version, let bundled = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else { return false }
@@ -393,18 +402,21 @@ final class AppModel: ObservableObject {
         let shell = "/bin/sh \(quote(script.path)) \(getuid())"
         let escaped = shell.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
         let expression = "do shell script \"\(escaped)\" with administrator privileges"
+        let previous = error
         busy = true; error = nil
         Task {
             do {
-                try await Task.detached {
-                    let process = Process(); process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-                    process.arguments = ["-e", expression]
-                    let pipe = Pipe(); process.standardError = pipe; process.standardOutput = FileHandle.nullDevice
-                    try process.run(); process.waitUntilExit()
-                    guard process.terminationStatus == 0 else { throw ClientError("install_failed", "Service installation was cancelled or failed. You can also run the bundled installer from Terminal.") }
-                }.value
+                let result = try await Task.detached { try UpdateClient.run("/usr/bin/osascript", ["-e", expression]) }.value
+                // The administrator prompt was dismissed.
+                guard result.status == 0 || !result.error.contains("(-128)") else { busy = false; error = previous; return }
+                guard result.status == 0 else {
+                    // The installer's last line says why it stopped.
+                    let reason = UpdateClient.scriptMessage(result.error).split(whereSeparator: \.isNewline).last.map(String.init)
+                    throw ClientError("install_failed", "Could not install the background service. \(reason ?? "Try again, or run the bundled installer from Terminal.")")
+                }
                 busy = false
                 await refresh()
+                serviceRepairs += 1
             } catch { busy = false; self.error = error.localizedDescription }
         }
     }

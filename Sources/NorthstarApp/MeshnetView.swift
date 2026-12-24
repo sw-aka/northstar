@@ -69,6 +69,9 @@ struct MeshnetView: View {
         .task(id: manager.canLoad) { await manager.loadDevices() }
         // A device that was just linked or removed has other permissions to load.
         .onChange(of: (model.status?.peers ?? []).map(\.id).sorted()) { _, _ in Task { await manager.loadDevices() } }
+        .onChange(of: model.serviceRepairs) { _, _ in
+            if let error = manager.error, ServiceStatus.asksForReinstall(error) { Task { await manager.loadDevices() } }
+        }
         .sheet(item: $editingDevice) { device in
             MeshDeviceEditor(device: device) { changes in
                 try await manager.performMutation(ServiceRequest("mesh_peer_update", peerId: device.identifier, changes: changes))
@@ -96,10 +99,11 @@ struct MeshnetView: View {
         let rows = rows, shown = filtered(rows)
         return Section {
             if let error = manager.error {
-                HStack(alignment: .top) {
+                HStack(alignment: .firstTextBaseline) {
                     Label(error, systemImage: "exclamationmark.circle").font(.callout).foregroundStyle(.red)
                         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                     Spacer()
+                    if ServiceStatus.asksForReinstall(error) { ReinstallServiceButton(model: model) }
                     Button("Refresh") { Task { await manager.loadDevices() } }.disabled(manager.loading || unavailable)
                 }
             }

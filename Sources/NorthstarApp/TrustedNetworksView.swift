@@ -31,7 +31,7 @@ struct TrustedNetworksView: View {
                     }
                 }
             } else {
-                Text("Update the background service in Account to set trusted networks.")
+                Text("Update the background service in Settings > General to set trusted networks.")
                     .font(.callout).foregroundStyle(muted)
             }
         } header: { Text("Trusted Networks") } footer: {

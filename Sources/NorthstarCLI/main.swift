@@ -186,7 +186,7 @@ func transferRequest(_ request: [String: Any]) throws -> [String: Any] {
               (metadata[.ownerAccountID] as? NSNumber)?.uint32Value == 0,
               let mode = metadata[.posixPermissions] as? NSNumber, mode.intValue & 0o022 == 0,
               URL(fileURLWithPath: path).resolvingSymlinksInPath().path == path else {
-            throw ClientError("transfer_helper_unavailable", "Update the background service in Northstar's Account page to install file transfers.")
+            throw ClientError("transfer_helper_unavailable", "Update the background service in Northstar's Settings to install file transfers.")
         }
     }
     let payload = try JSONSerialization.data(withJSONObject: request)

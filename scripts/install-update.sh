@@ -40,7 +40,7 @@ finish() {
         fi
         /bin/sh "$APP/Contents/Resources/install-service.sh" "$OWNER_UID" >/dev/null 2>&1 ||
             launchctl print system/dev.northstar.daemon 2>/dev/null | grep -q 'state = running' ||
-            echo 'The previous background service could not be restored. Choose Account > Reinstall Service.' >&2
+            echo 'The previous background service could not be restored. Choose Settings > General > Reinstall Service.' >&2
     fi
     # Leftovers must not turn a completed update into a failure.
     rm -rf "$WORK" 2>/dev/null || true

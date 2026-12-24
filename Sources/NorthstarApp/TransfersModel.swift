@@ -111,7 +111,7 @@ final class TransfersModel: ObservableObject {
             apply(response); startPolling(); return
         }
         do { try TransferClient.checkInstallation() }
-        catch { throw ClientError("transfer_helper_unavailable", "Update the background service in Account to install file transfer support.") }
+        catch { throw ClientError("transfer_helper_unavailable", "Update the background service in Settings to install file transfer support.") }
         // The root service starts the helper and supplies its private context over a pipe.
         // Neither the app nor a helper launched by hand receives the account secret.
         let serviceClient = ServiceClient()

@@ -14,10 +14,123 @@ use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
     path::PathBuf,
     process::{Command, Stdio},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Mutex, PoisonError,
+    },
+    time::{Duration, Instant},
 };
 
 pub const ANCHOR: &str = "dev.northstar";
 const JOURNAL: &str = "firewall.json";
+
+/// The installer's own hook script, part of this binary: root never runs a copy
+/// from the app bundle, which an ordinary account can replace. It accepts only
+/// the standard macOS configuration and refuses anything another product added.
+const HOOK_INSTALLER: &str = include_str!("../../scripts/install-pf.sh");
+/// A hook that stays this long was restored for good.
+const REPAIR_SETTLED: Duration = Duration::from_secs(60);
+static REPAIR: Mutex<HookRepair> = Mutex::new(HookRepair::new());
+/// Counts installer runs. While the hook was missing, direct connections could
+/// open, so each `Firewall` closes them before it reports protection again.
+static RESTORED: AtomicU64 = AtomicU64::new(0);
+
+struct HookRepair {
+    /// Attempts since the hook last stayed in place.
+    attempts: u32,
+    /// The last attempt, and why it failed.
+    last: Option<(Instant, Option<String>)>,
+}
+impl HookRepair {
+    const fn new() -> Self {
+        Self {
+            attempts: 0,
+            last: None,
+        }
+    }
+    /// Retry soon at first: macOS may load its rules at the same moment while it
+    /// starts. Then at most once a minute, as another product may keep PF.
+    fn attempt(
+        &mut self,
+        now: Instant,
+        install: impl FnOnce() -> std::result::Result<(), String>,
+    ) -> Result<()> {
+        if let Some((at, failure)) = &self.last {
+            let elapsed = now.saturating_duration_since(*at);
+            if failure.is_none() && elapsed >= REPAIR_SETTLED {
+                self.attempts = 0;
+            }
+            let wait = match self.attempts {
+                0 => 0,
+                1 => 4,
+                2 => 10,
+                3 => 30,
+                _ => 60,
+            };
+            if elapsed < Duration::from_secs(wait) {
+                return Self::failed(
+                    failure
+                        .as_deref()
+                        .unwrap_or("It was removed again right after it was restored."),
+                );
+            }
+        }
+        let failure = install().err();
+        self.attempts = self.attempts.saturating_add(1);
+        self.last = Some((now, failure.clone()));
+        failure.map_or(Ok(()), |reason| Self::failed(&reason))
+    }
+    /// The hook is in place, whoever restored it.
+    fn found(&mut self, now: Instant) {
+        if self
+            .last
+            .as_ref()
+            .is_some_and(|(at, _)| now.saturating_duration_since(*at) >= REPAIR_SETTLED)
+        {
+            *self = Self::new();
+        }
+    }
+    /// The app offers its reinstall button beside this message.
+    fn failed(reason: &str) -> Result<()> {
+        bail!("Northstar could not restore its firewall hook. {reason} Reinstall Northstar's background service to try again.")
+    }
+}
+
+/// Why the installer stopped: its own last message, without pfctl's notices.
+fn installer_refusal(stderr: &str) -> String {
+    stderr
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && HOOK_INSTALLER.contains(&format!("echo '{line}' >&2")))
+        .unwrap_or("macOS did not accept the change.")
+        .to_string()
+}
+
+/// Put Northstar's root hooks back. A macOS update replaces /etc/pf.conf with
+/// the standard file, which has none of them.
+pub fn restore_hooks() -> Result<()> {
+    REPAIR
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .attempt(Instant::now(), || {
+            let output = Command::new("/bin/sh")
+                .args(["-c", HOOK_INSTALLER, "northstar-install-pf"])
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+                .current_dir("/")
+                .stdin(Stdio::null())
+                .output()
+                .map_err(|_| "The installer could not run.".to_string())?;
+            // Also after a failure, which may come after the rules were loaded.
+            RESTORED.fetch_add(1, Ordering::SeqCst);
+            if !output.status.success() {
+                return Err(installer_refusal(&String::from_utf8_lossy(&output.stderr)));
+            }
+            eprintln!("Northstar restored its missing firewall hook");
+            Ok(())
+        })
+}
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -91,6 +204,8 @@ pub struct Firewall {
     // Process-local proof that an inactive policy was actually released. Never
     // trust only a recovery journal: a crash can interrupt its final write.
     inactive_confirmed: bool,
+    // The value of RESTORED when existing connections were last accounted for.
+    restored_seen: u64,
 }
 
 fn pfctl(args: &[&str], input: Option<&str>) -> Result<String> {
@@ -157,11 +272,14 @@ pub fn validate_root_rules(text: &str) -> Result<()> {
             break;
         }
         if line.starts_with("anchor ") || line.starts_with("pass ") {
+            if !text.contains("anchor \"dev.northstar\"") {
+                break;
+            }
             bail!("Northstar's firewall hook must precede other pass rules and anchors; reinstall its background service");
         }
     }
     if !found {
-        bail!("Northstar's firewall hook is not installed; update its background service");
+        bail!("Northstar's firewall hook is not installed; reinstall its background service");
     }
     Ok(())
 }
@@ -517,6 +635,7 @@ impl Firewall {
             verified: false,
             states_evicted: false,
             inactive_confirmed: false,
+            restored_seen: RESTORED.load(Ordering::SeqCst),
         })
     }
     fn save(&self) -> Result<()> {
@@ -527,6 +646,28 @@ impl Firewall {
         validate_inactive_host_filter(&pfctl(&["-a", "dev.northstar.host", "-sr"], None)?)?;
         validate_all_translation_rules()?;
         validate_skip_interfaces(&pfctl(&["-s", "Interfaces", "-v"], None)?)
+    }
+    /// Only activation repairs the root rules. `verify` reports them missing, and
+    /// the engine activates again at once. Until then nothing is blocked.
+    fn ensure_root_hook(&mut self) -> Result<()> {
+        if validate_root_rules(&pfctl(&["-sr"], None)?).is_err() {
+            restore_hooks()?;
+        } else {
+            REPAIR
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .found(Instant::now());
+        }
+        self.distrust_restored_hooks();
+        Ok(())
+    }
+    fn distrust_restored_hooks(&mut self) {
+        let restored = RESTORED.load(Ordering::SeqCst);
+        if restored != self.restored_seen {
+            self.restored_seen = restored;
+            self.verified = false;
+            self.states_evicted = false;
+        }
     }
     fn enabled() -> Result<bool> {
         Ok(pfctl(&["-s", "info"], None)?
@@ -558,12 +699,14 @@ impl Firewall {
             self.save()?;
             return Ok(());
         }
+        self.distrust_restored_hooks();
         if self.journal.policy.as_ref() == Some(policy) && self.states_evicted && self.verified {
             // Engine explicitly verifies its cached policy every five seconds.
             // Avoid doing the same expensive PF inspection twice per poll.
             return Ok(());
         }
         self.inactive_confirmed = false;
+        self.ensure_root_hook()?;
         self.preflight()?;
         // Trust state provenance only while the actual old rules still match.
         // Recovery, failed revocation and out-of-process rule changes all need
@@ -622,6 +765,7 @@ impl Firewall {
                 self.verified = false;
                 return Ok(());
             }
+            self.distrust_restored_hooks();
             self.preflight()?;
             if !Self::enabled()? {
                 bail!("PF protection was disabled outside Northstar");

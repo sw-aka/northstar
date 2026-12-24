@@ -74,7 +74,6 @@ struct SettingsView: View {
                 Toggle("Enable Meshnet", isOn: Binding(get: { model.status?.preferences?.autoConnectMeshnet == true }, set: {
                     model.perform(ServiceRequest("preferences", autoConnectMeshnet: $0))
                 })).disabled(model.showsBusy || model.status?.loggedIn != true)
-                if model.serviceNeedsUpdate { Button("Update Background Service…") { model.page = .account } }
             } header: { Text("When Northstar Starts") } footer: {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("The location applies at startup, or when you enable auto-connect while VPN is off. Connecting elsewhere doesn’t change it.")
@@ -94,6 +93,7 @@ struct SettingsView: View {
             }
 
             UpdateSettings(updates: model.updates)
+            ServiceSettingsView(model: model)
         }
     }
 

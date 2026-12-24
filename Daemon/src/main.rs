@@ -192,7 +192,7 @@ fn run() -> Result<()> {
                         Ok(request) => {
                             let stopping = matches!(request, Request::Stop { .. });
                             if stopping && !socket_activated {
-                                Response::failure("Update the background service from Account before using Quit. Its launchd configuration must support stopping.".into())
+                                Response::failure("Update the background service in Settings before using Quit. Its launchd configuration must support stopping.".into())
                             } else {
                                 let response = engine.handle(request);
                                 user_stopped = stopping && response.ok;

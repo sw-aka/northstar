@@ -95,10 +95,14 @@ struct UpdateClient: Sendable {
         }.value
         guard result.status != 0 else { return }
         if result.error.contains("(-128)") { throw CancellationError() }
-        // osascript reports "0:123: execution error: MESSAGE (STATUS)".
-        var message = result.error.components(separatedBy: "execution error: ").last ?? ""
-        message = message.replacingOccurrences(of: #"\s*\(-?\d+\)\s*$"#, with: "", options: .regularExpression)
+        let message = Self.scriptMessage(result.error)
         throw ClientError("update_install", message.isEmpty ? "The update could not be installed." : message)
+    }
+
+    /// osascript reports "0:123: execution error: MESSAGE (STATUS)".
+    static func scriptMessage(_ output: String) -> String {
+        (output.components(separatedBy: "execution error: ").last ?? "")
+            .replacingOccurrences(of: #"\s*\(-?\d+\)\s*$"#, with: "", options: .regularExpression)
     }
 
     /// Opens the installed app once this process has ended.
@@ -110,7 +114,7 @@ struct UpdateClient: Sendable {
         try process.run()
     }
 
-    private static func run(_ tool: String, _ arguments: [String]) throws -> (status: Int32, error: String) {
+    static func run(_ tool: String, _ arguments: [String]) throws -> (status: Int32, error: String) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: tool)
         process.arguments = arguments

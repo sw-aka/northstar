@@ -37,6 +37,7 @@ struct NetworkSettingsView: View {
                             SelectableValue(error, font: .preferredFont(forTextStyle: .callout),
                                             color: .systemRed, maximumLines: 0)
                         }.accessibilityElement(children: .combine)
+                        if ServiceStatus.asksForReinstall(error) { ReinstallServiceButton(model: model) }
                     }
                     Toggle(isOn: Binding(get: { preferences.allowLan }, set: {
                         model.perform(ServiceRequest("network_preferences", allowLan: $0))
@@ -75,7 +76,7 @@ struct NetworkSettingsView: View {
                     Text("Separate addresses with commas or spaces. Leave empty to use VPN defaults.")
                 }
             } else {
-                Text("Update the background service in Account to configure network protection.").font(.callout).foregroundStyle(muted)
+                Text("Update the background service in Settings > General to configure network protection.").font(.callout).foregroundStyle(muted)
             }
         }.disabled(model.showsBusy || !model.serviceAvailable)
     }

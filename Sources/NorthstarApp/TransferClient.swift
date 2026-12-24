@@ -49,11 +49,11 @@ struct TransferClient: Sendable {
             guard (metadata[.ownerAccountID] as? NSNumber)?.uint32Value == 0,
                   let mode = metadata[.posixPermissions] as? NSNumber, mode.intValue & 0o022 == 0,
                   URL(fileURLWithPath: path).resolvingSymlinksInPath().path == path else {
-                throw ClientError("untrusted_transfer_helper", "The file transfer helper is not installed securely. Update the background service in Account.")
+                throw ClientError("untrusted_transfer_helper", "The file transfer helper is not installed securely. Update the background service in Settings.")
             }
         }
         guard FileManager.default.isExecutableFile(atPath: executable) else {
-            throw ClientError("transfer_helper_unavailable", "Update the background service in Account to install file transfer support.")
+            throw ClientError("transfer_helper_unavailable", "Update the background service in Settings to install file transfer support.")
         }
     }
     static func isRunning(_ pid: Int32) -> Bool {
